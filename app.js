@@ -21,10 +21,10 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=5';
+} from './config.js?v=6';
 
-import { initAdminPanel, onAdminViewChange } from './admin.js?v=5';
-import { initUserPanel, onUserViewChange } from './user.js?v=5';
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=6';
+import { initUserPanel, onUserViewChange } from './user.js?v=6';
 
 /* ---------- DOM ---------- */
 

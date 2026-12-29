@@ -15,8 +15,8 @@
    - 진행 기록·아이디어 노트(4~5단계)는 이번에 만들지 않는다. '내 아이디어' 자리만 둔다.
    ========================================================================== */
 
-import { WORKER_URL, SUBJECTS } from './config.js?v=5';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=5';
+import { WORKER_URL, SUBJECTS } from './config.js?v=6';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=6';
 
 const $id = (id) => document.getElementById(id);
 
@@ -619,10 +619,12 @@ async function callGradeApi(answer, userAnswer) {
     const init = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ answer: String(answer == null ? '' : answer), userAnswer: String(userAnswer == null ? '' : userAnswer) }),
+      body: JSON.stringify(buildGradeGeminiRequest(String(answer == null ? '' : answer), String(userAnswer == null ? '' : userAnswer))),
     };
     if (controller) init.signal = controller.signal;
-    res = await fetch(`${WORKER_URL}/api/grade`, init);
+    // Worker /api/gemini 는 본문을 읽지 않고 Gemini로 그대로 중계한다(힌트와 같은 길).
+    // Gemini 요청은 앱이 직접 만들고 응답도 앱에서 해석한다.
+    res = await fetch(`${WORKER_URL}/api/gemini`, init);
   } catch (err) {
     if (err && err.name === 'AbortError') {
       throw gradeError('AI가 너무 오래 걸려요. 잠시 후 다시 채점해 주세요.', 'timeout');
@@ -638,13 +640,51 @@ async function callGradeApi(answer, userAnswer) {
     if (status === 401) {
       throw gradeError('로그인이 만료됐어요. 로그아웃했다가 다시 로그인한 뒤 다시 채점해 주세요.', 401);
     }
-    const msg = data && data.error ? String(data.error) : `서버 오류 (${status})`;
+    let msg = `서버 오류 (${status})`;
+    if (data && data.error) {
+      msg = typeof data.error === 'string' ? data.error : (data.error.message || msg);
+    }
     throw gradeError(`AI 채점 서버 오류: ${msg}`, status || 'server');
   }
 
-  const verdict = data && ['correct', 'incorrect', 'uncertain'].includes(data.verdict) ? data.verdict : 'uncertain';
-  const reason = data && typeof data.reason === 'string' ? data.reason.slice(0, 200) : '';
-  return { verdict, reason };
+  return parseGradeFromGemini(data);
+}
+
+/* ---------- AI 채점 요청·응답 (힌트와 같은 /api/gemini 중계를 쓴다) ---------- */
+
+function buildGradeGeminiRequest(answer, userAnswer) {
+  const systemText = [
+    '너는 채점 보조자다. 선생님이 적은 정답과 학생이 적은 답이 같은 뜻인지 판정한다.',
+    '표기 차이(공백, 부호, 순서, 동치인 수식 등)는 같은 답으로 본다. 정답이 여러 개의 값이면 순서가 달라도 같은 답이다.',
+    '값이 다르거나 빠졌으면 incorrect. 판단이 어려우면 uncertain.',
+    '출력은 JSON 하나만: {"verdict":"correct|incorrect|uncertain","reason":"짧은 한국어 설명(한 문장)"}',
+  ].join('\n');
+  const prompt = `[정답]\n${answer}\n\n[학생 답]\n${userAnswer}`;
+  return {
+    systemInstruction: { parts: [{ text: systemText }] },
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 512, responseMimeType: 'application/json' },
+  };
+}
+
+function parseGradeFromGemini(data) {
+  try {
+    const cand = data && data.candidates && data.candidates[0];
+    const text = cand && cand.content && Array.isArray(cand.content.parts)
+      ? cand.content.parts.map((p) => p.text || '').join('') : '';
+    if (!text) return { verdict: 'uncertain', reason: '' };
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (err) {
+      const m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (m) { try { parsed = JSON.parse(m[1]); } catch (e2) { /* noop */ } }
+    }
+    const p = parsed || {};
+    const verdict = ['correct', 'incorrect', 'uncertain'].includes(p.verdict) ? p.verdict : 'uncertain';
+    const reason = typeof p.reason === 'string' ? p.reason.slice(0, 200) : '';
+    return { verdict, reason };
+  } catch (err) {
+    return { verdict: 'uncertain', reason: '' };
+  }
 }
 
 function submitCurrent() {
