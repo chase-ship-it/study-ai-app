@@ -1,0 +1,23 @@
+{
+  "name": "공부방",
+  "short_name": "공부방",
+  "description": "동생의 문제 풀이와 아이디어 노트 — 관리자 채현, 사용자 동생 전용",
+  "lang": "ko",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f6fb",
+  "theme_color": "#4f6ef7",
+  "categories": ["education"],
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

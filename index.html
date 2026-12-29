@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>공부방</title>
+  <meta name="description" content="동생의 문제 풀이와 아이디어 노트 — 관리자 채현, 사용자 동생 전용">
+  <meta name="theme-color" content="#4f6ef7">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="공부방">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-subject="math">
+  <div class="app" id="app">
+
+    <!-- 공통 상단바 (로그인 후 관리자·사용자 화면에서만 보임) -->
+    <header class="topbar" id="topbar" hidden>
+      <div class="brand">
+        <img class="brand-logo" src="icons/icon.svg" alt="" width="30" height="30">
+        <span class="brand-name" data-app-name>공부방</span>
+      </div>
+      <div class="topbar-right">
+        <span class="user-email" id="topbar-email"></span>
+        <span class="role-badge" id="topbar-role"></span>
+        <button class="btn btn-ghost" id="topbar-logout" type="button">로그아웃</button>
+      </div>
+    </header>
+
+    <main class="main">
+
+      <!-- 1) 로그인 화면 -->
+      <section class="view view-center" id="view-login" aria-labelledby="login-title">
+        <div class="login-inner">
+          <img class="login-logo" src="icons/icon.svg" alt="" width="88" height="88">
+          <h1 class="login-title" id="login-title" data-app-name>공부방</h1>
+          <p class="login-tagline" id="login-tagline">동생의 문제 풀이와 아이디어 노트 — 관리자 채현, 사용자 동생 전용</p>
+          <button class="btn btn-google" id="login-btn" type="button" aria-busy="false">
+            <span class="spinner" aria-hidden="true"></span>
+            <svg class="google-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.2-.1-2.3-.4-3.5z"/>
+              <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+              <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.6 39.6 16.3 44 24 44z"/>
+              <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C41.4 35.5 44 30.4 44 24c0-1.2-.1-2.3-.4-3.5z"/>
+            </svg>
+            <span id="login-btn-label">Google 로그인</span>
+          </button>
+          <p class="login-status" id="login-status" hidden>로그인 상태를 확인하고 있어요…</p>
+          <p class="form-error" id="login-error" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <!-- 2) 초대되지 않은 계정 안내 화면 -->
+      <section class="view view-center" id="view-forbidden" aria-labelledby="forbidden-title" hidden>
+        <div class="login-inner">
+          <img class="login-logo login-logo-sm" src="icons/icon.svg" alt="" width="60" height="60">
+          <div class="forbidden-card">
+            <h1 class="forbidden-title" id="forbidden-title">초대된 계정이 아니에요.</h1>
+            <p class="forbidden-text">관리자나 동생 계정으로 로그인해 주세요.</p>
+            <p class="forbidden-email" id="forbidden-email" hidden></p>
+          </div>
+          <button class="btn btn-secondary btn-wide" id="forbidden-logout" type="button">로그아웃</button>
+        </div>
+      </section>
+
+      <!-- 3) 로그인 후 앱 화면 (관리자 / 사용자) -->
+      <section class="view view-app" id="view-app" hidden>
+        <nav class="subject-tabs" id="subject-tabs" role="tablist" aria-label="과목 선택"></nav>
+
+        <div class="content">
+          <div class="subject-head">
+            <span class="subject-dot" aria-hidden="true"></span>
+            <h1 class="subject-title" id="subject-title">수학</h1>
+          </div>
+
+          <!-- 관리자 화면: 1단계에서는 자리만 -->
+          <section class="panel" id="admin-panel" aria-label="관리자 화면" hidden>
+            <div class="placeholder-card">
+              <div class="placeholder-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h5"/><path d="M15.5 15.5v4M13.5 17.5h4"/></svg>
+              </div>
+              <p class="placeholder-text">곧 여기에 카테고리(예: 공통수학1)와 문제 목록이 생겨요</p>
+              <div class="placeholder-actions">
+                <button class="btn btn-placeholder" type="button" disabled>카테고리 추가</button>
+                <button class="btn btn-placeholder" type="button" disabled>문제 등록</button>
+              </div>
+            </div>
+            <p class="stage-note">2단계에서 만들 예정이에요</p>
+          </section>
+
+          <!-- 사용자(동생) 화면: 1단계에서는 큰 버튼 자리만 -->
+          <section class="panel" id="user-panel" aria-label="사용자 화면" hidden>
+            <div class="action-grid">
+              <button class="action-tile action-tile-primary" type="button" data-action="solve">
+                <span class="tile-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg>
+                </span>
+                <span class="tile-body">
+                  <span class="tile-title">문제풀기</span>
+                  <span class="tile-sub">이어서 풀기 · 힌트 · 채점</span>
+                </span>
+                <span class="tile-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+                </span>
+              </button>
+
+              <button class="action-tile action-tile-soft" type="button" data-action="notes">
+                <span class="tile-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.3 1.4 1.5 2.4h4.6c.2-1 .8-1.8 1.5-2.4A6 6 0 0 0 12 3z"/></svg>
+                </span>
+                <span class="tile-body">
+                  <span class="tile-title">아이디어 노트</span>
+                  <span class="tile-sub">생각이 날 때 적어 두는 곳</span>
+                </span>
+                <span class="tile-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <noscript>
+    <p style="padding:24px;text-align:center;font-family:sans-serif;">이 앱은 JavaScript가 필요해요. 브라우저 설정에서 JavaScript를 켜 주세요.</p>
+  </noscript>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
