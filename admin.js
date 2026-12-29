@@ -8,8 +8,8 @@
    - app.js 가 initAdminPanel(hooks) 와 onAdminViewChange(visible, subjectId) 를 부른다.
    ========================================================================== */
 
-import { WORKER_URL, STORAGE_KEYS, SUBJECTS } from './config.js?v=3';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=3';
+import { WORKER_URL, STORAGE_KEYS, SUBJECTS } from './config.js?v=4';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=4';
 
 const $id = (id) => document.getElementById(id);
 
@@ -1295,6 +1295,68 @@ function addHint() {
   }
 }
 
+/* ---------- AI 힌트 (Gemini 요청은 앱이 만들고 Worker는 그대로 중계) ---------- */
+
+function buildHintsGeminiRequest(s) {
+  const systemText = [
+    '너는 한국의 고등학생(과학고 입학 예정)을 가르치는 친절하고 꼼꼼한 과외 선생님이다.',
+    '문제 사진과 선생님이 정리한 풀이·정답을 보고, 학생이 스스로 생각할 수 있게 이끄는 힌트를 만든다.',
+    '규칙:',
+    '- 힌트는 1개에서 3개. 문제 난이도에 따라 스스로 정한다(쉬우면 1개, 어려우면 단계적으로 2~3개).',
+    '- 각 힌트는 학생이 다음 한 걸음을 내딛게 하는 짧은 문장 1~2개. 한 번에 모든 단계를 가르치지 않는다.',
+    '- 최종 답이나 답이 되는 숫자·수식의 형태를 직접 말하지 않는다.',
+    '- 학생이 흔히 하는 실수를 부드럽게 짚어 줄 수는 있다.',
+    '- 가능하면 문제에서 요구하는 풀이 방향(정선생님 풀이와 같은 방향)으로 이끈다.',
+    '- 출력은 JSON 배열 하나만: ["힌트1", "힌트2", ...]. 코드 블록이나 설명 없이 JSON만.',
+  ].join('\n');
+
+  const solution = String(s.solution || '').trim();
+  const answer = String(s.answer || '').trim();
+  const category = s.categoryName || '';
+  const prompt = [
+    `과목: ${subjectLabelOf(A.subjectId)}${category ? ` / 단원: ${category}` : ''}`,
+    '아래는 문제 사진이고, 이어서 선생님이 적은 풀이와 정답이 있다.',
+    '이 문제의 힌트를 JSON 배열로 만들어라.',
+    solution ? `\n[선생님 풀이]\n${solution}` : '',
+    answer ? `\n[정답]\n${answer}` : '',
+  ].join('\n');
+
+  const imageParts = (s.images || [])
+    .map((img) => {
+      const m = String(img || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      return m ? { inline_data: { mime_type: m[1], data: m[2] } } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 4);
+
+  return {
+    systemInstruction: { parts: [{ text: systemText }] },
+    contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }],
+    generationConfig: { temperature: 0.5, maxOutputTokens: 2048, responseMimeType: 'application/json' },
+  };
+}
+
+function parseHintsFromGemini(data) {
+  try {
+    const cand = data && data.candidates && data.candidates[0];
+    const text = cand && cand.content && Array.isArray(cand.content.parts)
+      ? cand.content.parts.map((p) => p.text || '').join('') : '';
+    if (!text) return [];
+    let arr = null;
+    try { arr = JSON.parse(text); } catch (_) {
+      const m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (m) { try { arr = JSON.parse(m[1]); } catch (_) {} }
+    }
+    if (arr && !Array.isArray(arr) && Array.isArray(arr.hints)) arr = arr.hints;
+    if (!Array.isArray(arr)) {
+      arr = text.split(/\n+/).map((x) => x.replace(/^[-*\d.\s]+/, '').trim()).filter(Boolean);
+    }
+    return arr.map((h) => String(h).trim()).filter(Boolean).slice(0, 3);
+  } catch (_) {
+    return [];
+  }
+}
+
 async function handleAiHints() {
   const s = A.sheet;
   if (!s || s.aiBusy) return;
@@ -1339,20 +1401,15 @@ async function handleAiHints() {
 
   try {
     const token = await fb.authMod.getIdToken(fb.auth.currentUser, true);
+    const geminiBody = buildHintsGeminiRequest(s);
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
     let res;
     try {
-      res = await fetch(`${WORKER_URL}/api/hints`, {
+      res = await fetch(`${WORKER_URL}/api/gemini`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          images: s.images,
-          solution: s.solution,
-          answer: s.answer,
-          subject: subjectLabelOf(A.subjectId),
-          category: s.categoryName || '',
-        }),
+        body: JSON.stringify(geminiBody),
         signal: controller.signal,
       });
     } finally {
@@ -1361,18 +1418,18 @@ async function handleAiHints() {
     const data = await res.json().catch(() => null);
     if (A.sheet !== s) return;
 
-    if (!res.ok || !data || !Array.isArray(data.hints)) {
+    if (!res.ok) {
       if (res.status === 401) {
         s.aiError = '로그인이 만료됐어요. 로그아웃했다가 다시 로그인한 뒤 시도해 주세요.';
       } else {
-        const msg = data && data.error ? String(data.error) : `서버 오류 (${res.status})`;
+        let msg = `서버 오류 (${res.status})`;
+        if (data && data.error) {
+          msg = typeof data.error === 'string' ? data.error : (data.error.message || msg);
+        }
         s.aiError = `AI 서버 오류: ${msg}`;
       }
     } else {
-      const hints = data.hints
-        .map((h) => String(h).trim())
-        .filter(Boolean)
-        .slice(0, 3);
+      const hints = parseHintsFromGemini(data);
       if (hints.length === 0) {
         s.aiError = 'AI가 힌트를 만들지 못했어요. 다시 시도해 주세요.';
       } else {

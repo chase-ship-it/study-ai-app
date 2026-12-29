@@ -19,9 +19,9 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=3';
+} from './config.js?v=4';
 
-import { initAdminPanel, onAdminViewChange } from './admin.js?v=3';
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=4';
 
 /* ---------- DOM ---------- */
 

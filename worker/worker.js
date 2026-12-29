@@ -209,6 +209,32 @@ async function handleGrade(body, env) {
 
 export default {
   async fetch(request, env) {
+    try {
+      return await handleRequest(request, env);
+    } catch (e) {
+      // 바깥에서 터진 오류도 어떤 오류인지 글로 돌려준다(디버그·운영 공통)
+      return json({ error: `Worker 예외: ${e && e.message ? e.message : e}` }, 500, request);
+    }
+  },
+};
+
+async function passthroughGemini(request, env) {
+  const key = env.GEMINI_API_KEY;
+  if (!key) return json({ error: '서버에 Gemini 키가 없어요.' }, 500, request);
+  const model = env.GEMINI_MODEL || DEFAULT_MODEL;
+  const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: request.body,
+  });
+  const text = await upstream.text();
+  return new Response(text, {
+    status: upstream.status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(request) },
+  });
+}
+
+async function handleRequest(request, env) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
     }
@@ -217,21 +243,23 @@ export default {
 
     if (request.method !== 'POST') return json({ error: 'POST만 받아요.' }, 405, request);
 
-    let body = {};
-    try { body = await request.json(); } catch (_) { body = {}; }
-
-    if (path === '/api/health') {
-      const u = await verifyUser(request, env);
-      if (!u.ok) return json({ error: u.error }, u.status || 401, request);
-      return json({ ok: true, email: u.email, model: env.GEMINI_MODEL || DEFAULT_MODEL, hasKey: !!env.GEMINI_API_KEY }, 200, request);
-    }
-
-    if (!['/api/hints', '/api/grade', '/api/suggest'].includes(path)) {
+    if (!['/api/health', '/api/hints', '/api/grade', '/api/suggest', '/api/gemini'].includes(path)) {
       return json({ error: '없는 주소예요.' }, 404, request);
     }
 
     const u = await verifyUser(request, env);
     if (!u.ok) return json({ error: u.error }, u.status || 401, request);
+
+    // 본문을 Worker가 읽지 않고 그대로 Gemini로 흘려보낸다(큰 사진을 넣으면
+    // 무료 Worker의 CPU 한도를 넘어 502가 났기 때문 — 2026-12-30).
+    if (path === '/api/gemini') return passthroughGemini(request, env);
+
+    let body = {};
+    try { body = await request.json(); } catch (_) { body = {}; }
+
+    if (path === '/api/health') {
+      return json({ ok: true, email: u.email, model: env.GEMINI_MODEL || DEFAULT_MODEL, hasKey: !!env.GEMINI_API_KEY }, 200, request);
+    }
 
     let out;
     try {
@@ -244,5 +272,4 @@ export default {
     if (!out.ok) return json({ error: out.error }, out.status || 502, request);
     const { ok, status, ...rest } = out;
     return json(rest, 200, request);
-  },
-};
+}
