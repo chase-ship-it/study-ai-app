@@ -19,7 +19,7 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js';
+} from './config.js?v=2';
 
 /* ---------- DOM ---------- */
 
