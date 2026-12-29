@@ -14,7 +14,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
 </head>
 <body data-subject="math">
@@ -82,6 +82,11 @@
           <!-- 관리자 화면 (2단계: 카테고리 · 문제 등록/목록) -->
           <section class="panel" id="admin-panel" aria-label="관리자 화면" hidden>
 
+            <!-- 3단계 추가: 동생 화면 미리보기 (관리자 계정 그대로 미리보기 모드로 전환) -->
+            <div class="admin-preview-row">
+              <button class="btn btn-soft btn-sm" id="admin-preview-btn" type="button">동생 화면 미리보기</button>
+            </div>
+
             <!-- 1) 카테고리 줄 -->
             <div class="admin-cats">
               <div class="cat-scroll" id="cat-chips" role="tablist" aria-label="카테고리"></div>
@@ -135,34 +140,157 @@
             </div>
           </section>
 
-          <!-- 사용자(동생) 화면: 3~4단계에서 만듦 -->
+          <!-- 사용자(동생) 화면: 3단계 문제풀기 (아이디어 노트는 4단계) -->
           <section class="panel" id="user-panel" aria-label="사용자 화면" hidden>
-            <div class="action-grid">
-              <button class="action-tile action-tile-primary" type="button" data-action="solve">
-                <span class="tile-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg>
-                </span>
-                <span class="tile-body">
-                  <span class="tile-title">문제풀기</span>
-                  <span class="tile-sub">이어서 풀기 · 힌트 · 채점</span>
-                </span>
-                <span class="tile-arrow" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
-                </span>
-              </button>
 
-              <button class="action-tile action-tile-soft" type="button" data-action="notes">
-                <span class="tile-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.3 1.4 1.5 2.4h4.6c.2-1 .8-1.8 1.5-2.4A6 6 0 0 0 12 3z"/></svg>
-                </span>
-                <span class="tile-body">
-                  <span class="tile-title">아이디어 노트</span>
-                  <span class="tile-sub">생각이 날 때 적어 두는 곳</span>
-                </span>
-                <span class="tile-arrow" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
-                </span>
-              </button>
+            <!-- 관리자 미리보기 표시 줄 (미리보기 모드일 때만 보임) -->
+            <div class="preview-bar" id="preview-bar" hidden>
+              <span class="preview-badge">미리보기</span>
+              <span class="preview-note">관리자 계정으로 동생 화면을 보고 있어요. 진행 기록은 관리자 계정에 따로 남아요.</span>
+              <button class="btn btn-ghost btn-sm preview-exit" id="preview-exit-btn" type="button">관리자 화면으로</button>
+            </div>
+
+            <!-- 홈: 타일 두 개 -->
+            <div class="user-home" id="user-home">
+              <div class="action-grid">
+                <button class="action-tile action-tile-primary" type="button" data-action="solve">
+                  <span class="tile-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg>
+                  </span>
+                  <span class="tile-body">
+                    <span class="tile-title">문제풀기</span>
+                    <span class="tile-sub">이어서 풀기 · 힌트 · 채점</span>
+                  </span>
+                  <span class="tile-arrow" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+                  </span>
+                </button>
+
+                <button class="action-tile action-tile-soft" type="button" data-action="notes">
+                  <span class="tile-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.3 1.4 1.5 2.4h4.6c.2-1 .8-1.8 1.5-2.4A6 6 0 0 0 12 3z"/></svg>
+                  </span>
+                  <span class="tile-body">
+                    <span class="tile-title">아이디어 노트</span>
+                    <span class="tile-sub">생각이 날 때 적어 두는 곳</span>
+                  </span>
+                  <span class="tile-arrow" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 문제풀기 화면 -->
+            <div class="solve" id="solve-root" hidden>
+
+              <!-- 로딩 -->
+              <div class="solve-state" id="solve-loading" hidden>
+                <span class="spinner" aria-hidden="true"></span>
+                <p class="solve-state-text">문제를 불러오는 중…</p>
+              </div>
+
+              <!-- 오류 -->
+              <div class="solve-state solve-state-error" id="solve-error" hidden>
+                <p class="field-error" id="solve-error-text" role="alert"></p>
+                <div class="solve-state-actions">
+                  <button class="btn btn-primary" id="solve-retry-btn" type="button">다시 시도</button>
+                  <button class="btn btn-ghost" id="solve-error-back-btn" type="button">돌아가기</button>
+                </div>
+              </div>
+
+              <!-- 빈 상태 -->
+              <div class="solve-state solve-state-empty" id="solve-empty" hidden>
+                <p class="empty-text" id="solve-empty-text"></p>
+                <button class="btn btn-ghost" id="solve-empty-back-btn" type="button">돌아가기</button>
+              </div>
+
+              <!-- 문제 화면 -->
+              <article class="solve-problem" id="solve-problem" hidden>
+                <header class="solve-head">
+                  <button class="icon-btn solve-back" id="solve-back-btn" type="button" aria-label="문제풀기에서 나가기">←</button>
+                  <div class="solve-head-text">
+                    <h2 class="solve-title" id="solve-title"></h2>
+                    <p class="solve-sub" id="solve-sub"></p>
+                  </div>
+                </header>
+
+                <!-- 문제 사진 (첫 장 크게, 나머지는 작은 사진) -->
+                <div class="solve-media" id="solve-media">
+                  <button class="solve-photo-wrap" id="solve-photo-wrap" type="button" aria-label="문제 사진 크게 보기" hidden>
+                    <img class="solve-photo" id="solve-photo-first" alt="문제 사진">
+                    <span class="solve-photo-zoom" aria-hidden="true">크게 보기 ⤢</span>
+                  </button>
+                  <div class="solve-photo-more" id="solve-photo-more" hidden></div>
+                  <p class="solve-no-photo" id="solve-no-photo" hidden>이 문제에는 사진이 없어요.</p>
+                </div>
+
+                <!-- 힌트 (누를 때마다 1개씩) -->
+                <section class="solve-hints" id="solve-hints" hidden>
+                  <div class="solve-hint-list" id="solve-hint-list"></div>
+                  <button class="btn btn-soft solve-hint-btn" id="solve-hint-btn" type="button">힌트 보기</button>
+                </section>
+
+                <!-- 답 입력 -->
+                <section class="solve-answer" id="solve-answer">
+                  <h3 class="solve-section-title">답</h3>
+                  <div class="solve-choices" id="solve-choices" role="radiogroup" aria-label="보기" hidden></div>
+                  <div class="solve-input-row" id="solve-input-row" hidden>
+                    <input class="input solve-input" id="solve-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="답을 입력하세요">
+                  </div>
+                  <p class="solve-grade-busy" id="solve-grade-busy" role="status" aria-live="polite" hidden>AI가 답을 살펴보는 중…</p>
+                  <p class="field-error" id="solve-grade-error" role="alert" hidden></p>
+                  <div class="solve-actions">
+                    <button class="btn btn-primary solve-submit" id="solve-submit-btn" type="button">제출</button>
+                    <button class="btn btn-primary solve-submit" id="solve-retry-grade-btn" type="button" hidden>다시 채점</button>
+                    <button class="btn btn-soft solve-reveal" id="solve-reveal-btn" type="button">전체 답 보기</button>
+                  </div>
+                </section>
+
+                <!-- 결과 배너 -->
+                <div class="solve-result" id="solve-result" role="status" aria-live="polite" hidden>
+                  <p class="solve-result-title" id="solve-result-title"></p>
+                  <p class="solve-result-reason" id="solve-result-reason"></p>
+                </div>
+
+                <!-- 정답과 풀이 (전체 답 보기 / 정답과 풀이 보기) -->
+                <section class="solve-reveal" id="solve-reveal" hidden>
+                  <div class="solve-answer-box">
+                    <span class="solve-answer-label">정답</span>
+                    <span class="solve-answer-value" id="solve-answer-value"></span>
+                  </div>
+                  <h3 class="solve-section-title">풀이</h3>
+                  <div class="math-preview solve-solution" id="solve-solution"></div>
+                </section>
+
+                <!-- 내 아이디어 자리 (4단계 예정) -->
+                <section class="solve-idea" id="solve-idea">
+                  <span class="solve-idea-title">💡 내 아이디어</span>
+                  <button class="btn btn-soft btn-sm" id="solve-idea-btn" type="button">이 문제에 아이디어 쓰기</button>
+                </section>
+
+                <div class="solve-foot">
+                  <button class="btn btn-primary solve-next" id="solve-next-btn" type="button" hidden>다음 문제 →</button>
+                </div>
+              </article>
+
+              <!-- 완료 화면 -->
+              <section class="solve-done" id="solve-done" hidden>
+                <h2 class="solve-done-title" id="solve-done-title">이 과목을 다 풀었어요</h2>
+                <p class="solve-done-text" id="solve-done-text"></p>
+                <div class="solve-summary" id="solve-summary">
+                  <div class="summary-cell is-correct"><span class="summary-num" id="summary-correct">0</span><span class="summary-label">맞음</span></div>
+                  <div class="summary-cell is-incorrect"><span class="summary-num" id="summary-incorrect">0</span><span class="summary-label">틀림</span></div>
+                  <div class="summary-cell is-revealed"><span class="summary-num" id="summary-revealed">0</span><span class="summary-label">답 봄</span></div>
+                  <div class="summary-cell is-none"><span class="summary-num" id="summary-none">0</span><span class="summary-label">안 푼</span></div>
+                </div>
+                <div class="solve-done-actions">
+                  <button class="btn btn-primary" id="solve-retry-wrong-btn" type="button">틀린 문제 다시 풀기</button>
+                  <button class="btn btn-ghost" id="solve-restart-btn" type="button">처음부터 다시</button>
+                  <p class="field-hint solve-done-note">'처음부터 다시'는 기록을 지우지 않고 첫 문제부터 다시 시작해요.</p>
+                  <button class="btn btn-soft" id="solve-done-back-btn" type="button">타일로 돌아가기</button>
+                </div>
+              </section>
             </div>
           </section>
         </div>
@@ -264,6 +392,31 @@
         </div>
       </div>
     </div>
+
+    <!-- 문제 사진 라이트박스 (전체 화면 · 누르면 확대 · 여러 장이면 좌우 이동) -->
+    <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="문제 사진 크게 보기">
+      <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+      <div class="lightbox-stage" id="lightbox-stage">
+        <img class="lightbox-img" id="lightbox-img" alt="문제 사진 크게 보기">
+      </div>
+      <button class="lightbox-close" id="lightbox-close" type="button" aria-label="사진 닫기">✕</button>
+      <button class="lightbox-nav lightbox-prev" id="lightbox-prev" type="button" aria-label="이전 사진">‹</button>
+      <button class="lightbox-nav lightbox-next" id="lightbox-next" type="button" aria-label="다음 사진">›</button>
+      <span class="lightbox-count" id="lightbox-count"></span>
+    </div>
+
+    <!-- 사용자 확인 대화상자 (전체 답 보기 확인) — 관리자 대화상자와 따로 둔다 -->
+    <div class="confirm-layer" id="user-confirm-layer" hidden>
+      <div class="confirm-backdrop" id="user-confirm-backdrop"></div>
+      <div class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="user-confirm-title" aria-describedby="user-confirm-message">
+        <h2 class="confirm-title" id="user-confirm-title"></h2>
+        <p class="confirm-message" id="user-confirm-message"></p>
+        <div class="confirm-actions">
+          <button class="btn btn-ghost" id="user-confirm-cancel" type="button">취소</button>
+          <button class="btn btn-primary" id="user-confirm-ok" type="button">확인</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <noscript>
@@ -273,6 +426,6 @@
   <!-- KaTeX (수식 미리보기). 불러오지 못해도 글은 그대로 보인다 -->
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>

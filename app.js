@@ -1,10 +1,12 @@
 /* ==========================================================================
-   app.js — 공부방(가칭) 1단계 뼈대: 로그인 + 역할별 첫 화면
+   app.js — 공부방 화면 전환: 로그인 + 역할별 화면 (관리자 · 사용자 · 미리보기)
    - Firebase SDK는 페이지가 열리자마자 부르지 않는다.
      첫 화면이 뜬 뒤 브라우저가 한가할 때(또는 로그인 버튼을 누를 때) 지연 import 한다.
    - 로그인: signInWithPopup 우선 → 팝업이 막히면 signInWithRedirect 폴백
      (돌아오면 getRedirectResult로 결과 처리)
    - 역할 구분: ADMIN_EMAIL → 관리자, USER_EMAIL → 사용자, 그 밖의 계정 → 안내 후 즉시 로그아웃
+   - 3단계: 관리자는 [동생 화면 미리보기]로 관리자 계정 그대로 사용자 화면을 볼 수 있다
+     (상태 state.preview — 로그아웃·계정 변경 시 해제)
    - 비밀값 없음. 설정은 config.js 참고.
    ========================================================================== */
 
@@ -19,9 +21,10 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=4';
+} from './config.js?v=5';
 
-import { initAdminPanel, onAdminViewChange } from './admin.js?v=4';
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=5';
+import { initUserPanel, onUserViewChange } from './user.js?v=5';
 
 /* ---------- DOM ---------- */
 
@@ -70,6 +73,7 @@ const state = {
   authChecked: false,
   loginError: '',
   redirectPending: storageGet(STORAGE_KEYS.redirectPending) === '1',
+  preview: false, // 관리자 계정으로 사용자 화면을 미리보는 중 (3단계)
 };
 
 let fb = null; // Firebase 사용 준비 완료 후 { appMod, authMod, fsMod, app, auth, db }
@@ -203,10 +207,11 @@ function render() {
   els.topbar.hidden = state.phase !== 'app';
 
   // 공통 상단바 (로그인 후)
+  const previewing = state.phase === 'app' && state.role === 'admin' && state.preview;
   if (state.phase === 'app') {
     els.topbarEmail.textContent = state.email;
     els.topbarEmail.title = state.email;
-    const roleLabel = state.role === 'admin' ? '관리자' : '사용자';
+    const roleLabel = state.role === 'admin' ? (previewing ? '관리자 · 미리보기' : '관리자') : '사용자';
     els.topbarRole.textContent = roleLabel;
     els.topbarRole.classList.toggle('is-admin', state.role === 'admin');
     els.topbarRole.classList.toggle('is-user', state.role === 'user');
@@ -246,13 +251,27 @@ function render() {
   }
   els.subjectTitle.textContent = subject.label;
 
-  // 역할별 내용 영역
-  const adminVisible = state.phase === 'app' && state.role === 'admin';
+  // 역할별 내용 영역 (관리자 미리보기 중에는 사용자 화면만)
+  const adminVisible = state.phase === 'app' && state.role === 'admin' && !previewing;
+  const userVisible = state.phase === 'app' && (state.role === 'user' || previewing);
   els.adminPanel.hidden = !adminVisible;
-  els.userPanel.hidden = !(state.phase === 'app' && state.role === 'user');
+  els.userPanel.hidden = !userVisible;
 
   // 관리자 화면(admin.js)에 보임/과목 변경 알림
   onAdminViewChange(adminVisible, subject.id);
+
+  // 사용자 화면(user.js)에 보임/과목/계정 알림 — 미리보기 중 진행 기록은 관리자 uid 아래에 따로 쌓인다
+  onUserViewChange(userVisible, subject.id, {
+    uid: currentUid(),
+    email: state.email,
+    isPreview: previewing,
+  });
+}
+
+/** 지금 로그인된 Firebase uid (아직 준비 전이면 '') */
+function currentUid() {
+  const user = fb && fb.auth ? fb.auth.currentUser : null;
+  return user && user.uid ? String(user.uid) : '';
 }
 
 /* ---------- 1단계 확인: AI 중계 Worker 연결 확인 ---------- */
@@ -288,15 +307,6 @@ async function handleConnCheck() {
   } finally {
     els.connCheckBtn.disabled = false;
   }
-}
-
-/* ---------- 사용자(동생) 화면: 버튼 자리 → 안내 토스트 ---------- */
-
-function handleUserPanelClick(event) {
-  const tile = event.target.closest('button[data-action]');
-  if (!tile) return;
-  if (tile.dataset.action === 'solve') showToast('3단계에서 만들 예정이에요');
-  else if (tile.dataset.action === 'notes') showToast('4단계에서 만들 예정이에요');
 }
 
 /* ---------- 오류 문구 (한국어, 짧게) ---------- */
@@ -397,6 +407,7 @@ function applyUser(user) {
     const email = String(user.email || '').trim().toLowerCase();
 
     if (email === ADMIN_EMAIL.toLowerCase()) {
+      if (state.role !== 'admin') state.preview = false;
       state.phase = 'app';
       state.role = 'admin';
       state.email = user.email;
@@ -409,6 +420,7 @@ function applyUser(user) {
     if (email === USER_EMAIL.toLowerCase()) {
       state.phase = 'app';
       state.role = 'user';
+      state.preview = false;
       state.email = user.email;
       state.rejectedEmail = '';
       state.loginError = '';
@@ -420,6 +432,7 @@ function applyUser(user) {
     // 로그아웃되며 null이 들어와도 아래 분기에서 'forbidden' 화면을 그대로 유지한다.
     state.phase = 'forbidden';
     state.role = null;
+    state.preview = false;
     state.email = '';
     state.rejectedEmail = user.email || '알 수 없는 계정';
     state.loginError = '';
@@ -432,9 +445,10 @@ function applyUser(user) {
     return;
   }
 
-  // 로그아웃 상태
+  // 로그아웃 상태 (미리보기도 함께 해제)
   state.email = '';
   state.role = null;
+  state.preview = false;
   if (state.phase !== 'forbidden') state.phase = 'login';
   render();
 }
@@ -442,6 +456,7 @@ function applyUser(user) {
 function resetToLogin() {
   state.phase = 'login';
   state.role = null;
+  state.preview = false;
   state.email = '';
   state.rejectedEmail = '';
   state.loginError = '';
@@ -562,12 +577,26 @@ function init() {
   initAdminPanel({
     getFirebase: () => fb,
     showToast,
+    // 3단계: 관리자 계정 그대로 사용자 화면 미리보기
+    enterPreview: () => {
+      if (state.phase !== 'app' || state.role !== 'admin') return;
+      state.preview = true;
+      render();
+    },
+  });
+  initUserPanel({
+    getFirebase: () => fb,
+    showToast,
+    exitPreview: () => {
+      if (!state.preview) return;
+      state.preview = false;
+      render();
+    },
   });
   els.tabs.addEventListener('keydown', handleTabsKeydown);
   els.loginBtn.addEventListener('click', handleLoginClick);
   els.topbarLogout.addEventListener('click', handleSignOut);
   els.forbiddenLogout.addEventListener('click', handleSignOut);
-  els.userPanel.addEventListener('click', handleUserPanelClick);
   if (els.connCheckBtn) els.connCheckBtn.addEventListener('click', handleConnCheck);
 
   render();

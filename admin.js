@@ -8,8 +8,8 @@
    - app.js 가 initAdminPanel(hooks) 와 onAdminViewChange(visible, subjectId) 를 부른다.
    ========================================================================== */
 
-import { WORKER_URL, STORAGE_KEYS, SUBJECTS } from './config.js?v=4';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=4';
+import { WORKER_URL, STORAGE_KEYS, SUBJECTS } from './config.js?v=5';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=5';
 
 const $id = (id) => document.getElementById(id);
 
@@ -1778,6 +1778,14 @@ function initAdminPanel(hooks) {
   D.confirmOk.addEventListener('click', () => closeConfirm(true));
   D.confirmCancel.addEventListener('click', () => closeConfirm(false));
   D.confirmBackdrop.addEventListener('click', () => closeConfirm(false));
+
+  /* --- 3단계: 동생 화면 미리보기 버튼 (app.js 의 enterPreview 로 알린다) --- */
+  D.previewBtn = $id('admin-preview-btn');
+  if (D.previewBtn) {
+    D.previewBtn.addEventListener('click', () => {
+      if (A.hooks && typeof A.hooks.enterPreview === 'function') A.hooks.enterPreview();
+    });
+  }
 
   /* --- ESC --- */
   document.addEventListener('keydown', (ev) => {

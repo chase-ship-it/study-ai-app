@@ -1,21 +1,26 @@
 /* ==========================================================================
-   study-db.js — 공부방 2단계 Firestore 데이터 계층
+   study-db.js — 공부방 Firestore 데이터 계층 (2단계 문제·카테고리 + 3단계 진행 기록)
 
-   쓰는 경로는 딱 두 컬렉션 (config.js 의 DATA_ROOT 아래):
+   쓰는 경로 (config.js 의 DATA_ROOT 아래):
    - /apps/studyApp/categories/{categoryId}
        { subject, name, order, createdAt }
    - /apps/studyApp/problems/{problemId}
        { subject, categoryId, number, images, solution, answer,
          choices, answerIndex, hints, createdAt, updatedAt }
+   - /apps/studyApp/users/{uid}/progress/{problemId}   (3단계 — 내 진행 기록, 문제마다 1문서)
+       { problemId, subject, categoryId, status, lastAnswer, verdict, reason,
+         attempts, revealed, createdAt, updatedAt }
+   - /apps/studyApp/users/{uid}                        (3단계 — 최근 위치)
+       { email, lastSubject, lastCategoryId, lastProblemId, updatedAt }
 
-   - 보안 규칙: 두 계정 읽기, 관리자만 쓰기 (firestore.rules 참고)
+   - 보안 규칙: 두 계정 읽기, 관리자만 문제·카테고리 쓰기, 진행 기록은 본인만 쓰기 (firestore.rules 참고)
    - 날짜는 모두 ISO 문자열 (new Date().toISOString())
    - 복합 색인이 필요한 쿼리(where + orderBy 다른 필드)는 피한다.
      꼭 필요한 nextNumber 만 시도 후 실패(failed-precondition)하면
      이미 불러 둔 목록에서 계산한다.
    ========================================================================== */
 
-import { DATA_ROOT } from './config.js?v=3';
+import { DATA_ROOT } from './config.js?v=5';
 
 /** Firestore 오류 코드에서 짧은 안내 문구 만들기 */
 export function firestoreErrorCode(err) {
@@ -154,6 +159,30 @@ export function createStudyDb(db, fs) {
     await fs.deleteDoc(problemDoc(id));
   }
 
+  /* ---------------- 사용자 진행 기록 (3단계) ---------------- */
+
+  const userDoc = (uid) => fs.doc(db, ...root, 'users', uid);
+  const progressCol = (uid) => fs.collection(db, ...root, 'users', uid, 'progress');
+  const progressDoc = (uid, problemId) => fs.doc(db, ...root, 'users', uid, 'progress', problemId);
+
+  /** 내 진행 기록 전체(문제마다 1문서, 작음) → { [problemId]: record } */
+  async function getAllProgress(uid) {
+    const snap = await fs.getDocs(progressCol(uid));
+    const out = {};
+    for (const d of snap.docs) out[d.id] = d.data();
+    return out;
+  }
+
+  /** 진행 기록 1문제 저장 (merge: true — attempts·createdAt 등 기존 값 유지) */
+  async function saveProgress(uid, problemId, data) {
+    await fs.setDoc(progressDoc(uid, problemId), data, { merge: true });
+  }
+
+  /** 최근 위치 등 사용자 문서 저장 (merge) */
+  async function saveUserMeta(uid, data) {
+    await fs.setDoc(userDoc(uid), data, { merge: true });
+  }
+
   return {
     listCategories,
     addCategory,
@@ -166,5 +195,8 @@ export function createStudyDb(db, fs) {
     createProblem,
     updateProblem,
     deleteProblem,
+    getAllProgress,
+    saveProgress,
+    saveUserMeta,
   };
 }
