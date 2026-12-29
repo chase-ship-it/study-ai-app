@@ -19,7 +19,9 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=2';
+} from './config.js?v=3';
+
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=3';
 
 /* ---------- DOM ---------- */
 
@@ -70,7 +72,7 @@ const state = {
   redirectPending: storageGet(STORAGE_KEYS.redirectPending) === '1',
 };
 
-let fb = null; // Firebase 사용 준비 완료 후 { appMod, authMod, app, auth }
+let fb = null; // Firebase 사용 준비 완료 후 { appMod, authMod, fsMod, app, auth, db }
 let authPromise = null; // init 중복 방지
 let toastTimer = null;
 
@@ -245,8 +247,12 @@ function render() {
   els.subjectTitle.textContent = subject.label;
 
   // 역할별 내용 영역
-  els.adminPanel.hidden = !(state.phase === 'app' && state.role === 'admin');
+  const adminVisible = state.phase === 'app' && state.role === 'admin';
+  els.adminPanel.hidden = !adminVisible;
   els.userPanel.hidden = !(state.phase === 'app' && state.role === 'user');
+
+  // 관리자 화면(admin.js)에 보임/과목 변경 알림
+  onAdminViewChange(adminVisible, subject.id);
 }
 
 /* ---------- 1단계 확인: AI 중계 Worker 연결 확인 ---------- */
@@ -332,14 +338,22 @@ async function initFirebase() {
   if (fb) return fb;
 
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
-  const [appMod, authMod] = await Promise.all([
+  const [appMod, authMod, fsMod] = await Promise.all([
     import(`${base}/firebase-app.js`),
     import(`${base}/firebase-auth.js`),
+    import(`${base}/firebase-firestore.js`),
   ]);
 
   const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(firebaseConfig);
   const auth = authMod.getAuth(app);
   auth.languageCode = 'ko';
+
+  let db = null;
+  try {
+    db = fsMod.getFirestore(app);
+  } catch (err) {
+    console.warn('[firestore] 초기화 실패', err);
+  }
 
   try {
     await authMod.setPersistence(auth, authMod.browserLocalPersistence);
@@ -347,7 +361,7 @@ async function initFirebase() {
     /* 팝업·리다이렉트 로그인은 이 설정 없이도 로그인 상태를 유지한다 */
   }
 
-  fb = { appMod, authMod, app, auth };
+  fb = { appMod, authMod, fsMod, app, auth, db }; // admin.js 는 getFirebase() 로 이 객체를 받는다
 
   // 팝업이 막혀 리다이렉트로 로그인했다 돌아온 경우의 결과 처리
   if (state.redirectPending) render();
@@ -545,6 +559,10 @@ function init() {
   if (els.loginTagline) els.loginTagline.textContent = APP_TAGLINE;
 
   buildTabs();
+  initAdminPanel({
+    getFirebase: () => fb,
+    showToast,
+  });
   els.tabs.addEventListener('keydown', handleTabsKeydown);
   els.loginBtn.addEventListener('click', handleLoginClick);
   els.topbarLogout.addEventListener('click', handleSignOut);

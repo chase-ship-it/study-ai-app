@@ -27,6 +27,13 @@ export const firebaseConfig = {
 /** Gemini 중계 Worker 주소 (Cloudflare Workers). 키는 이 Worker 안에만 있다 */
 export const WORKER_URL = 'https://gongbubang-api.gongbubang-study.workers.dev';
 
+/**
+ * Firestore 데이터 루트 (문서 경로).
+ * collections: /apps/studyApp/categories/{id}, /apps/studyApp/problems/{id}
+ * 보안 규칙의 match /apps/studyApp/... 와 정확히 같아야 한다. (firestore.rules 참고)
+ */
+export const DATA_ROOT = ['apps', 'studyApp'];
+
 /** 허용 계정 2개 — 이 이메일만 앱을 쓸 수 있다 */
 export const ADMIN_EMAIL = 'chase08yu@gmail.com';
 export const USER_EMAIL = 'chelsey11yu@gmail.com';
@@ -46,4 +53,6 @@ export const DEFAULT_SUBJECT = 'math';
 export const STORAGE_KEYS = {
   subject: 'gongbubang.subject',
   redirectPending: 'gongbubang.redirectPending',
+  // 과목별로 마지막에 고른 카테고리 id — 'gongbubang.category.' + 과목 id
+  categoryPrefix: 'gongbubang.category.',
 };

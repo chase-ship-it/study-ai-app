@@ -14,7 +14,8 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
 </head>
 <body data-subject="math">
   <div class="app" id="app">
@@ -78,18 +79,53 @@
             <h1 class="subject-title" id="subject-title">수학</h1>
           </div>
 
-          <!-- 관리자 화면: 1단계에서는 자리만 -->
+          <!-- 관리자 화면 (2단계: 카테고리 · 문제 등록/목록) -->
           <section class="panel" id="admin-panel" aria-label="관리자 화면" hidden>
-            <div class="placeholder-card">
-              <div class="placeholder-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h5"/><path d="M15.5 15.5v4M13.5 17.5h4"/></svg>
-              </div>
-              <p class="placeholder-text">곧 여기에 카테고리(예: 공통수학1)와 문제 목록이 생겨요</p>
-              <div class="placeholder-actions">
-                <button class="btn btn-placeholder" type="button" disabled>카테고리 추가</button>
-                <button class="btn btn-placeholder" type="button" disabled>문제 등록</button>
+
+            <!-- 1) 카테고리 줄 -->
+            <div class="admin-cats">
+              <div class="cat-scroll" id="cat-chips" role="tablist" aria-label="카테고리"></div>
+              <button class="btn btn-add-cat" id="cat-add-btn" type="button">+ 카테고리</button>
+            </div>
+
+            <div class="cat-toolbar" id="cat-toolbar" hidden>
+              <span class="cat-toolbar-name" id="cat-toolbar-name"></span>
+              <div class="cat-toolbar-actions">
+                <button class="btn-chip" id="cat-up-btn" type="button" aria-label="선택한 카테고리 순서 위로">↑ 위로</button>
+                <button class="btn-chip" id="cat-down-btn" type="button" aria-label="선택한 카테고리 순서 아래로">↓ 아래로</button>
+                <button class="btn-chip" id="cat-rename-btn" type="button">이름 바꾸기</button>
+                <button class="btn-chip btn-chip-danger" id="cat-delete-btn" type="button">삭제</button>
               </div>
             </div>
+
+            <form class="cat-form" id="cat-form" hidden>
+              <label class="cat-form-label" id="cat-form-label" for="cat-form-input">새 카테고리 이름</label>
+              <div class="cat-form-row">
+                <input class="input" id="cat-form-input" type="text" maxlength="30" autocomplete="off" enterkeyhint="done" placeholder="예: 공통수학1">
+                <button class="btn btn-primary btn-sm" id="cat-form-submit" type="submit">추가</button>
+                <button class="btn btn-ghost btn-sm" id="cat-form-cancel" type="button">취소</button>
+              </div>
+              <p class="field-error" id="cat-form-error" role="alert" hidden></p>
+            </form>
+
+            <div class="cat-empty" id="cat-empty" hidden>
+              <p class="empty-text">이 과목에는 아직 카테고리가 없어요. 공통수학1처럼 단원 이름으로 추가해 보세요. 위의 [+ 카테고리] 버튼을 눌러 주세요.</p>
+            </div>
+
+            <div class="cat-error" id="cat-error" hidden>
+              <p class="field-error" id="cat-error-text" role="alert"></p>
+              <button class="btn btn-ghost btn-sm" id="cat-retry-btn" type="button">다시 시도</button>
+            </div>
+
+            <!-- 2) 문제 목록 -->
+            <div class="problem-head" id="problem-head" hidden>
+              <h2 class="section-title" id="problem-head-title">문제</h2>
+              <button class="btn btn-primary btn-add-problem" id="problem-add-btn" type="button">+ 문제 등록</button>
+            </div>
+            <p class="field-error" id="problem-error" role="alert" hidden></p>
+            <div class="problem-list" id="problem-list"></div>
+
+            <!-- 1단계 확인용: AI 중계 서버(Worker) 연결 확인 카드 -->
             <div class="conn-card">
               <div class="conn-text">
                 <p class="conn-title">AI 서버 연결</p>
@@ -97,10 +133,9 @@
               </div>
               <button class="btn btn-conn" type="button" id="conn-check-btn">연결 확인</button>
             </div>
-            <p class="stage-note">2단계에서 만들 예정이에요</p>
           </section>
 
-          <!-- 사용자(동생) 화면: 1단계에서는 큰 버튼 자리만 -->
+          <!-- 사용자(동생) 화면: 3~4단계에서 만듦 -->
           <section class="panel" id="user-panel" aria-label="사용자 화면" hidden>
             <div class="action-grid">
               <button class="action-tile action-tile-primary" type="button" data-action="solve">
@@ -136,12 +171,108 @@
     </main>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <!-- 3) 문제 등록/수정 시트 (폰: 아래에서 올라오는 시트, 데스크톱: 가운데 모달) -->
+    <div class="sheet-layer" id="problem-sheet" hidden>
+      <div class="sheet-backdrop" id="sheet-backdrop"></div>
+      <section class="sheet" id="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">
+        <header class="sheet-head">
+          <h2 class="sheet-title" id="sheet-title">문제 등록</h2>
+          <button class="sheet-close" id="sheet-close-btn" type="button" aria-label="닫기">✕</button>
+        </header>
+
+        <div class="sheet-body" id="sheet-body">
+
+          <!-- 사진 -->
+          <section class="field">
+            <div class="field-head">
+              <h3 class="field-label">사진</h3>
+              <span class="field-hint" id="photo-count">0 / 3장</span>
+            </div>
+            <div class="photo-list" id="photo-list" hidden></div>
+            <input type="file" id="photo-input" accept="image/*" multiple hidden>
+            <button class="btn btn-soft" id="photo-add-btn" type="button">+ 사진 추가</button>
+            <p class="field-hint">폰에서 찍은 사진도 자동으로 줄여서 넣어요. 첫 장이 목록 썸네일이에요.</p>
+            <p class="field-error" id="photo-error" role="alert" hidden></p>
+          </section>
+
+          <!-- 풀이 -->
+          <section class="field">
+            <div class="field-head">
+              <h3 class="field-label">풀이</h3>
+              <button class="btn-link" id="solution-preview-toggle" type="button" aria-pressed="false">미리보기</button>
+            </div>
+            <textarea id="solution-input" class="input textarea auto-grow" rows="3" placeholder="풀이를 적어 주세요. 수식은 $...$ (인라인), $$...$$ (줄 전체)로 써요"></textarea>
+            <div class="math-preview" id="solution-preview" hidden></div>
+          </section>
+
+          <!-- 정답 -->
+          <section class="field">
+            <label class="field-label" for="answer-input">정답</label>
+            <input id="answer-input" class="input" type="text" placeholder="예: (-1, -1)" autocomplete="off">
+          </section>
+
+          <!-- 보기(객관식) -->
+          <section class="field">
+            <label class="check-row" for="choices-toggle">
+              <input type="checkbox" id="choices-toggle">
+              <span>보기를 넣어서 객관식으로 내기</span>
+            </label>
+            <div class="choices-area" id="choices-area" hidden>
+              <div class="choices-list" id="choices-list"></div>
+              <div class="choices-foot">
+                <button class="btn btn-soft btn-sm" id="choice-add-btn" type="button">+ 보기 추가</button>
+                <span class="field-hint" id="choices-count">2 / 5개</span>
+              </div>
+              <p class="field-hint" id="choices-answer-note">왼쪽 동그라미를 눌러 정답 보기를 정해 주세요. (필수)</p>
+            </div>
+          </section>
+
+          <!-- 힌트 -->
+          <section class="field">
+            <div class="field-head">
+              <h3 class="field-label">힌트 <span class="field-label-sub">(0~3개)</span></h3>
+            </div>
+            <button class="btn btn-ai" id="ai-hints-btn" type="button">✨ AI 힌트 초안 만들기</button>
+            <p class="ai-status" id="ai-hints-status" role="status" aria-live="polite" hidden></p>
+            <p class="field-error" id="ai-hints-error" role="alert" hidden></p>
+            <div class="hints-list" id="hints-list"></div>
+            <p class="empty-inline" id="hints-empty">아직 힌트가 없어요. [+ 힌트 추가]로 직접 쓰거나, 위 버튼으로 AI 초안을 받아 보세요.</p>
+            <button class="btn btn-soft btn-sm" id="hint-add-btn" type="button">+ 힌트 추가</button>
+          </section>
+
+        </div>
+
+        <p class="field-error sheet-error" id="sheet-error" role="alert" hidden></p>
+
+        <footer class="sheet-foot">
+          <button class="btn btn-ghost" id="sheet-cancel-btn" type="button">취소</button>
+          <button class="btn btn-primary" id="sheet-save-btn" type="button">저장</button>
+        </footer>
+      </section>
+    </div>
+
+    <!-- 확인 대화상자 (삭제 경고 · 덮어쓰기 · 닫기 확인) -->
+    <div class="confirm-layer" id="confirm-layer" hidden>
+      <div class="confirm-backdrop" id="confirm-backdrop"></div>
+      <div class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+        <h2 class="confirm-title" id="confirm-title"></h2>
+        <p class="confirm-message" id="confirm-message"></p>
+        <div class="confirm-actions">
+          <button class="btn btn-ghost" id="confirm-cancel" type="button">취소</button>
+          <button class="btn btn-primary" id="confirm-ok" type="button">확인</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <noscript>
     <p style="padding:24px;text-align:center;font-family:sans-serif;">이 앱은 JavaScript가 필요해요. 브라우저 설정에서 JavaScript를 켜 주세요.</p>
   </noscript>
 
-  <script type="module" src="app.js?v=2"></script>
+  <!-- KaTeX (수식 미리보기). 불러오지 못해도 글은 그대로 보인다 -->
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>

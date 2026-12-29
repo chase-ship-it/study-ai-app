@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// ==========================================================================
+// 공부방 — Firestore 보안 규칙 (2단계, 2026-12-30)
+//
+// Firebase 콘솔 → Firestore Database → 규칙(Rules) 탭에 붙여넣고 게시.
+// 경로는 앱의 config.js DATA_ROOT = ['apps','studyApp'] 와 정확히 같아야 한다.
+//
+//   apps/studyApp/problems/{problemId}     두 계정 읽기 · 관리자만 쓰기
+//   apps/studyApp/categories/{categoryId}  두 계정 읽기 · 관리자만 쓰기
+//   apps/studyApp/users/{uid}              본인 쓰기 · 본인/관리자 읽기 (3~4단계 기록)
+//   apps/studyApp/users/{uid}/... 하위     본인 쓰기 · 본인/관리자 읽기
+//
+// ※ 경로는 반드시 짝수 칸(컬렉션/문서)으로 문서까지 지정해야 한다.
+//   예전 `match /studyApp/problems/{id}` 는 3칸(컬렉션 수준)이라 실제로는
+//   어떤 문서에도 적용되지 않는다.
+// ==========================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function isBrother() {
+      return isVerified() && request.auth.token.email == 'chelsey11yu@gmail.com';
+    }
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'chase08yu@gmail.com';
+    }
+    function isMember() {
+      return isBrother() || isAdmin();
+    }
+
+    // [세종과고 학습 캘린더] 기존 규칙 그대로
+    match /calendars/{docId} {
+      allow read, write: if isBrother() && docId == 'main';
+    }
+
+    // [공부방] 문제·카테고리: 두 계정 읽기, 관리자만 쓰기
+    match /apps/studyApp/problems/{problemId} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+    match /apps/studyApp/categories/{categoryId} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+
+    // 사용자별 기록(진행·아이디어): 본인만 쓰기, 본인과 관리자가 읽기
+    match /apps/studyApp/users/{uid} {
+      allow read: if isAdmin() || (isMember() && request.auth.uid == uid);
+      allow write: if isMember() && request.auth.uid == uid;
+    }
+    match /apps/studyApp/users/{uid}/{document=**} {
+      allow read: if isAdmin() || (isMember() && request.auth.uid == uid);
+      allow write: if isMember() && request.auth.uid == uid;
+    }
+
+    // 그 밖의 모든 경로는 차단
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
