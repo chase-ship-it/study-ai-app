@@ -17,6 +17,7 @@ import {
   firebaseConfig,
   SUBJECTS,
   DEFAULT_SUBJECT,
+  WORKER_URL,
   STORAGE_KEYS,
 } from './config.js';
 
@@ -48,6 +49,8 @@ const els = {
   subjectTitle: $id('subject-title'),
   adminPanel: $id('admin-panel'),
   userPanel: $id('user-panel'),
+  connCheckBtn: $id('conn-check-btn'),
+  connStatus: $id('conn-status'),
 
   toast: $id('toast'),
 };
@@ -244,6 +247,41 @@ function render() {
   // 역할별 내용 영역
   els.adminPanel.hidden = !(state.phase === 'app' && state.role === 'admin');
   els.userPanel.hidden = !(state.phase === 'app' && state.role === 'user');
+}
+
+/* ---------- 1단계 확인: AI 중계 Worker 연결 확인 ---------- */
+
+async function handleConnCheck() {
+  if (!els.connCheckBtn || !els.connStatus) return;
+  if (!fb || !fb.auth || !fb.auth.currentUser) {
+    els.connStatus.textContent = '로그인 정보가 없어요. 다시 로그인해 주세요.';
+    els.connStatus.className = 'conn-status is-bad';
+    return;
+  }
+  els.connCheckBtn.disabled = true;
+  els.connStatus.textContent = '확인 중…';
+  els.connStatus.className = 'conn-status';
+  try {
+    const token = await fb.authMod.getIdToken(fb.auth.currentUser, true);
+    const res = await fetch(`${WORKER_URL}/api/health`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: '{}',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      els.connStatus.textContent = `연결됨 — ${data.email} · 모델 ${data.model}${data.hasKey ? ' · Gemini 키 있음' : ' · 키 없음'}`;
+      els.connStatus.className = 'conn-status is-ok';
+    } else {
+      els.connStatus.textContent = data.error || `연결 실패 (${res.status})`;
+      els.connStatus.className = 'conn-status is-bad';
+    }
+  } catch (err) {
+    els.connStatus.textContent = '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.';
+    els.connStatus.className = 'conn-status is-bad';
+  } finally {
+    els.connCheckBtn.disabled = false;
+  }
 }
 
 /* ---------- 사용자(동생) 화면: 버튼 자리 → 안내 토스트 ---------- */
@@ -512,6 +550,7 @@ function init() {
   els.topbarLogout.addEventListener('click', handleSignOut);
   els.forbiddenLogout.addEventListener('click', handleSignOut);
   els.userPanel.addEventListener('click', handleUserPanelClick);
+  if (els.connCheckBtn) els.connCheckBtn.addEventListener('click', handleConnCheck);
 
   render();
   scheduleBackgroundInit();

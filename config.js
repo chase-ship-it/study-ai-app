@@ -24,6 +24,9 @@ export const firebaseConfig = {
   appId: '1:402119940987:web:0fb2ecdc963cc51f5b3bde',
 };
 
+/** Gemini 중계 Worker 주소 (Cloudflare Workers). 키는 이 Worker 안에만 있다 */
+export const WORKER_URL = 'https://gongbubang-api.gongbubang-study.workers.dev';
+
 /** 허용 계정 2개 — 이 이메일만 앱을 쓸 수 있다 */
 export const ADMIN_EMAIL = 'chase08yu@gmail.com';
 export const USER_EMAIL = 'chelsey11yu@gmail.com';
