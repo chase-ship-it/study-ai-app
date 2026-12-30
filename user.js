@@ -1,5 +1,5 @@
 /* ==========================================================================
-   user.js — 공부방 3~4단계: 사용자(동생) 문제풀기 + 아이디어 노트 연동
+   user.js — 공부방 3~5단계: 사용자(동생) 문제풀기 + 아이디어 노트 연동 + 추천 아이디어
 
    - 이어 풀기: 카테고리 order ↑ → 문제 number ↑ 순서로
        ① 진행 기록이 없는 첫 문제 → ② 상태 'incorrect' 첫 문제 → ③ 완료 화면
@@ -10,6 +10,9 @@
      · 전체 답 보기(제출 전 확인 → 'revealed') · 다음 문제 · 틀린 문제 다시 풀기
      · 💡 내 아이디어: 이 문제에 연결된 아이디어 카드 · [이 문제에 아이디어 쓰기]
        · [기존 아이디어에 이 문제 연결] · [아이디어 노트] (4단계 — ideas.js)
+     · ✨ 핵심 아이디어 추천(5단계): 틀렸거나(incorrect·uncertain) 힌트를 다 본 뒤에만 버튼이 나타난다.
+       누를 때만 Gemini(/api/gemini)에 문제 사진·풀이·정답을 보내 후보 2~3개를 받는다(동생 답·아이디어는 안 보냄).
+       성공하면 users/{uid}/suggestions/{problemId}에 캐시 저장 — 다시 열면 호출 없이 보여 준다.
    - 아이디어 노트 화면은 ideas.js 가 그린다. user.js 는 화면 전환(home/solve/ideas)과
      아이디어 → 연관 문제 점프(jumpToProblem), 점프 후 [←]로 아이디어 상세로 돌아오기만 맡는다.
    - 기록: apps/studyApp/users/{uid}/progress/{problemId} (merge)
@@ -19,13 +22,15 @@
      hooks = { getFirebase, showToast, exitPreview, selectSubject }
    ========================================================================== */
 
-import { WORKER_URL, SUBJECTS } from './config.js?v=7';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=7';
-import * as Ideas from './ideas.js?v=7';
+import { WORKER_URL, SUBJECTS } from './config.js?v=8';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=8';
+import * as Ideas from './ideas.js?v=8';
 
 const $id = (id) => document.getElementById(id);
 
 const GRADE_TIMEOUT_MS = 90000;
+const SUGGEST_TIMEOUT_MS = 90000;
+const MAX_SUGGESTIONS = 3;
 const CIRCLE_NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
 
 /* ---------- 상태 ---------- */
@@ -170,6 +175,145 @@ function statusOf(rec) {
   if (!rec || typeof rec !== 'object') return 'none';
   const s = rec.status;
   return s === 'correct' || s === 'incorrect' || s === 'revealed' ? s : 'none';
+}
+
+/* ---------- 5단계: 핵심 아이디어 추천 — 순수 로직 ---------- */
+
+/**
+ * 추천 버튼을 보여 줄 상황인가.
+ * - 결과가 틀림(incorrect·uncertain)일 때
+ * - 힌트가 1개 이상 있고 마지막 힌트까지 다 본 뒤
+ * 채점 중에는 숨긴다. 힌트가 0개인 문제는 힌트 조건만으로는 뜨지 않는다.
+ */
+export function shouldOfferSuggestion(cur) {
+  if (!cur || !cur.problem) return false;
+  if (cur.phase === 'grading') return false;
+  const r = cur.result;
+  const wrong = !!r && (r.kind === 'incorrect' || r.kind === 'uncertain');
+  const hints = Array.isArray(cur.hints) ? cur.hints : [];
+  const seen = Number(cur.hintsShown) || 0;
+  const allHintsSeen = hints.length > 0 && seen >= hints.length;
+  return wrong || allHintsSeen;
+}
+
+/** 추천 후보 → 아이디어 노트 글 (제목이 있으면 제목 + 빈 줄 + 본문) */
+export function suggestionToNoteText(idea) {
+  if (!idea || typeof idea !== 'object') return '';
+  const title = String(idea.title == null ? '' : idea.title).trim();
+  const body = String(idea.body == null ? '' : idea.body).trim();
+  const text = title && body ? `${title}\n\n${body}` : title || body;
+  return text.slice(0, 20000);
+}
+
+/** 추천 후보 목록 정리 — 객체·문자열 모두 받고, 빈 항목 제거, 최대 3개 */
+export function normalizeSuggestionIdeas(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    let title = '';
+    let body = '';
+    if (typeof item === 'string') {
+      body = item;
+    } else if (item && typeof item === 'object') {
+      title = typeof item.title === 'string' ? item.title : '';
+      body =
+        typeof item.body === 'string'
+          ? item.body
+          : typeof item.description === 'string'
+            ? item.description
+            : '';
+    }
+    title = title.trim().slice(0, 120);
+    body = body.trim().slice(0, 800);
+    if (!title && !body) continue;
+    out.push({ title, body });
+    if (out.length >= MAX_SUGGESTIONS) break;
+  }
+  return out;
+}
+
+/**
+ * Gemini 응답(후보 JSON)을 해석한다.
+ * 배열 [{"title","body"}] 또는 {"ideas":[...]} 둘 다 허용, 코드 블록도 벗겨 본다. 실패하면 [].
+ */
+export function parseSuggestionsFromGemini(data) {
+  try {
+    const cand = data && data.candidates && data.candidates[0];
+    const text =
+      cand && cand.content && Array.isArray(cand.content.parts)
+        ? cand.content.parts.map((p) => (p && p.text) || '').join('')
+        : '';
+    if (!text || !text.trim()) return [];
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      const m = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (m) {
+        try {
+          parsed = JSON.parse(m[1]);
+        } catch (e2) {
+          parsed = null;
+        }
+      }
+    }
+    if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+      if (Array.isArray(parsed.ideas)) parsed = parsed.ideas;
+      else if (Array.isArray(parsed.suggestions)) parsed = parsed.suggestions;
+      else if (Array.isArray(parsed.items)) parsed = parsed.items;
+      else if (typeof parsed.title === 'string' || typeof parsed.body === 'string') parsed = [parsed];
+    }
+    return normalizeSuggestionIdeas(parsed);
+  } catch (err) {
+    return [];
+  }
+}
+
+/**
+ * 추천 아이디어 Gemini 요청 본문 (Worker /api/gemini 패스스루).
+ * 문제 사진 · 선생님 풀이 · 정답 · 과목/단원만 담는다. 동생이 쓴 답·아이디어 글은 넣지 않는다.
+ */
+export function buildSuggestionGeminiRequest(info) {
+  const o = info || {};
+  const systemText = [
+    '너는 한국의 고등학생을 가르치는 친절하고 꼼꼼한 과외 선생님이다.',
+    '학생이 이 문제를 틀렸거나 힌트를 다 본 상태다.',
+    '답을 다시 베끼게 하지 말고, 다음에 비슷한 문제를 만났을 때 떠올려야 할 핵심 아이디어(접근법·보조선·불변량·전환 등)를 제안한다.',
+    '규칙:',
+    '- 후보는 2~3개. 서로 다른 각도의 아이디어로 낸다.',
+    '- 각 후보는 짧은 제목(title)과 1~2문장 설명(body)으로 쓴다. 한국어로 쓴다.',
+    '- 문제와 선생님 풀이 방향에 맞게 쓴다.',
+    '- 설명은 다음에 비슷한 문제를 만나면 무엇을 먼저 떠올릴지가 드러나게 쓴다.',
+    '- 수식은 필요하면 $...$로 쓴다.',
+    '- 출력은 JSON 배열 하나만: [{"title":"...","body":"..."}]. 코드 블록이나 설명 없이 JSON만.',
+  ].join('\n');
+
+  const subject = String(o.subjectLabel || '').trim();
+  const category = String(o.categoryName || '').trim();
+  const solution = String(o.solution || '').trim();
+  const answer = String(o.answer || '').trim();
+
+  const prompt = [
+    `과목: ${subject || '(알 수 없음)'}${category ? ` / 단원: ${category}` : ''}`,
+    '아래는 문제 사진이고, 이어서 선생님이 적은 풀이와 정답이 있다.',
+    '이 문제의 핵심 아이디어 후보를 JSON 배열로 만들어라.',
+    solution ? `\n[선생님 풀이]\n${solution}` : '',
+    answer ? `\n[정답]\n${answer}` : '',
+  ].join('\n');
+
+  const imageParts = (Array.isArray(o.images) ? o.images : [])
+    .map((img) => {
+      const m = String(img || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      return m ? { inline_data: { mime_type: m[1], data: m[2] } } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 4);
+
+  return {
+    systemInstruction: { parts: [{ text: systemText }] },
+    contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }],
+    generationConfig: { temperature: 0.4, maxOutputTokens: 1024, responseMimeType: 'application/json' },
+  };
 }
 
 /* ---------- 오류 문구 ---------- */
@@ -482,6 +626,8 @@ function openProblem(subjectId, categoryId, problemId) {
     result: null,
     gradeError: '',
     revealOpen: false,
+    // 5단계: 핵심 아이디어 추천 상태 (문제마다 새로 시작 — 캐시가 있으면 바로 채운다)
+    suggest: newSuggestState(),
   };
 
   // 문제가 바뀌었으니 문제별 DOM 캐시(사진·보기)를 새로 그리게 한다
@@ -493,6 +639,9 @@ function openProblem(subjectId, categoryId, problemId) {
   saveMeta(subjectId, categoryId, problemId).catch(() => {
     /* 최근 위치 기록 실패는 조용히 넘어간다 (화면은 계속) */
   });
+
+  // 저장된 추천 아이디어가 있으면 호출 없이 보여 준다(과금 절약)
+  loadSuggestionCache(subjectId, st.cur);
 
   if (isActiveSubject(subjectId)) {
     render();
@@ -793,6 +942,208 @@ function finishAttempt(subjectId, cur, r) {
   };
   renderIfActive(subjectId);
   saveAttempt(subjectId, cur, r);
+}
+
+/* ---------- 5단계: 핵심 아이디어 추천 — 상태·호출·캐시 ---------- */
+
+function newSuggestState() {
+  return {
+    status: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
+    ideas: [], // [{ title, body }]
+    error: '',
+    fromCache: false,
+    collapsed: false,
+    createdAt: '',
+    token: 0, // 문제 안에서 다시 추천을 누를 때마다 올려 늦게 온 응답을 버린다
+  };
+}
+
+function suggestError(message, code) {
+  const err = new Error(message);
+  err.suggestCode = code;
+  return err;
+}
+
+/** Worker /api/gemini 로 추천 후보를 받는다: 성공하면 [{title, body}]. 실패는 한국어 메시지의 Error */
+async function callSuggestionApi(cur) {
+  const fb = U.hooks ? U.hooks.getFirebase() : null;
+  if (!fb || !fb.auth || !fb.auth.currentUser) {
+    throw suggestError('로그인이 만료됐어요. 로그아웃했다가 다시 로그인한 뒤 다시 시도해 주세요.', 401);
+  }
+  let token;
+  try {
+    token = await fb.authMod.getIdToken(fb.auth.currentUser, true);
+  } catch (err) {
+    throw suggestError('로그인이 만료됐어요. 로그아웃했다가 다시 로그인한 뒤 다시 시도해 주세요.', 401);
+  }
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer = null;
+  if (controller && typeof setTimeout === 'function') {
+    timer = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch (err) {
+        /* noop */
+      }
+    }, SUGGEST_TIMEOUT_MS);
+  }
+
+  const p = cur.problem || {};
+  let res;
+  try {
+    const init = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(
+        buildSuggestionGeminiRequest({
+          subjectLabel: subjectLabelOf(cur.subjectId),
+          categoryName: cur.catName,
+          images: cur.images,
+          solution: p.solution,
+          answer: p.answer,
+        }),
+      ),
+    };
+    if (controller) init.signal = controller.signal;
+    res = await fetch(`${WORKER_URL}/api/gemini`, init);
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw suggestError('AI가 너무 오래 걸려요. 잠시 후 다시 시도해 주세요.', 'timeout');
+    }
+    throw suggestError('AI 서버에 닿지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.', 'network');
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  const data = res && typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+  if (!res || !res.ok) {
+    const status = res ? res.status : 0;
+    if (status === 401) {
+      throw suggestError('로그인이 만료됐어요. 로그아웃했다가 다시 로그인한 뒤 다시 시도해 주세요.', 401);
+    }
+    if (status === 429) {
+      throw suggestError('AI를 너무 많이 불렀어요. 잠시 후 다시 시도해 주세요.', 429);
+    }
+    if (status >= 500) {
+      throw suggestError(`AI 서버가 잠시 문제가 있어요 (${status}). 잠시 후 다시 시도해 주세요.`, status);
+    }
+    let msg = `AI 서버 오류 (${status})`;
+    if (data && data.error) {
+      msg =
+        typeof data.error === 'string'
+          ? `AI 서버 오류: ${data.error}`
+          : `AI 서버 오류: ${data.error.message || status}`;
+    }
+    throw suggestError(msg, status || 'server');
+  }
+
+  return parseSuggestionsFromGemini(data);
+}
+
+/** 문제를 열 때 저장된 추천이 있으면 호출 없이 채운다. 읽기 실패는 조용히 넘어간다 */
+function loadSuggestionCache(subjectId, cur) {
+  const uid = currentUid();
+  if (!uid || !cur) return;
+  const st = U.subjects[subjectId];
+  (async () => {
+    try {
+      const db = ensureDb();
+      const doc = await db.getSuggestion(uid, cur.problemId);
+      if (!st || st.cur !== cur) return;
+      const s = cur.suggest;
+      if (!s || s.status !== 'idle' || s.token > 0) return; // 그 사이 추천을 눌렀으면 무시
+      const ideas = normalizeSuggestionIdeas(doc && doc.ideas);
+      if (!ideas.length) return;
+      s.ideas = ideas;
+      s.status = 'ready';
+      s.fromCache = true;
+      s.createdAt = doc && typeof doc.createdAt === 'string' ? doc.createdAt : '';
+      renderIfActive(subjectId);
+    } catch (err) {
+      /* 캐시 읽기 실패는 조용히 — 버튼은 그대로 보인다 */
+    }
+  })();
+}
+
+/** [✨ 핵심 아이디어 추천 받기] · [다시 시도] · [다시 추천] — 누를 때만 AI 호출(과금) */
+async function requestSuggestions() {
+  const subjectId = U.subjectId;
+  const st = U.subjects[subjectId];
+  const cur = activeCur();
+  if (!st || !cur || !cur.suggest) return;
+  const s = cur.suggest;
+  if (s.status === 'loading') return; // 중복 클릭 막기
+  const token = ++s.token;
+  s.status = 'loading';
+  s.error = '';
+  renderIfActive(subjectId);
+
+  let ideas;
+  try {
+    ideas = await callSuggestionApi(cur);
+  } catch (err) {
+    if (st.cur !== cur || s.token !== token) return;
+    s.status = 'error';
+    s.error = (err && err.message) || 'AI가 핵심 아이디어를 만들지 못했어요. 잠시 후 다시 시도해 주세요.';
+    renderIfActive(subjectId);
+    return;
+  }
+  if (st.cur !== cur || s.token !== token) return;
+  if (!Array.isArray(ideas) || ideas.length === 0) {
+    s.status = 'error';
+    s.error = 'AI가 핵심 아이디어를 만들지 못했어요. 다시 시도해 주세요.';
+    renderIfActive(subjectId);
+    return;
+  }
+  s.ideas = ideas;
+  s.status = 'ready';
+  s.error = '';
+  s.fromCache = false;
+  s.collapsed = false;
+  s.createdAt = new Date().toISOString();
+  renderIfActive(subjectId);
+
+  // 캐시 저장(과금 절약) — 실패해도 화면는 그대로 쓴다
+  const uid = currentUid();
+  if (!uid) return;
+  try {
+    const db = ensureDb();
+    await db.saveSuggestion(uid, cur.problemId, {
+      problemId: cur.problemId,
+      ideas: ideas.map((it) => ({ title: it.title, body: it.body })),
+      createdAt: s.createdAt,
+    });
+  } catch (err) {
+    /* 저장 실패는 조용히 — 이번 화면에는 보이고, 다시 열면 다시 받아야 한다 */
+  }
+}
+
+function toggleSuggestCollapsed() {
+  const cur = activeCur();
+  if (!cur || !cur.suggest) return;
+  cur.suggest.collapsed = !cur.suggest.collapsed;
+  renderIfActive(U.subjectId);
+}
+
+/** [노트에 저장] → 아이디어 쓰기 시트를 후보 글로 미리 채우고 이 문제를 연관 문제로 넣는다 */
+async function onSuggestListClick(ev) {
+  const btn =
+    ev.target && typeof ev.target.closest === 'function'
+      ? ev.target.closest('button[data-suggest-save]')
+      : null;
+  if (!btn) return;
+  const cur = activeCur();
+  if (!cur || !cur.suggest) return;
+  const idx = Number(btn.dataset.suggestSave);
+  const idea = Array.isArray(cur.suggest.ideas) ? cur.suggest.ideas[idx] : null;
+  if (!idea) return;
+  await Ideas.openComposeForProblem({
+    problemId: cur.problemId,
+    subjectId: cur.subjectId,
+    label: problemLabelForCur(cur),
+    text: suggestionToNoteText(idea),
+  });
 }
 
 /* ---------- 확인 대화상자 · 전체 답 보기 ---------- */
@@ -1130,6 +1481,7 @@ function renderProblemView(st) {
   renderHints(cur);
   renderAnswerArea(cur);
   renderResult(cur);
+  renderSuggest(cur);
   renderReveal(cur);
   renderNext(st, cur);
   renderSolveIdeas(cur);
@@ -1300,6 +1652,88 @@ function renderResult(cur) {
   D.solveResultTitle.textContent = title;
   D.solveResultReason.textContent = r.reason || '';
   D.solveResultReason.hidden = !r.reason;
+}
+
+/**
+ * 5단계: 핵심 아이디어 추천 영역
+ * - 버튼은 틀렸거나(incorrect·uncertain) 힌트를 다 본 뒤에만 뜬다(자동 호출 없음).
+ * - 저장된 추천(캐시)이 있으면 조건과 상관없이 바로 보여 준다(호출 없음).
+ */
+function renderSuggest(cur) {
+  if (!D.solveSuggest) return;
+  const s = cur.suggest || newSuggestState();
+  const ideas = Array.isArray(s.ideas) ? s.ideas : [];
+  const hasIdeas = ideas.length > 0;
+  const loading = s.status === 'loading';
+  const errored = s.status === 'error';
+  const offer = shouldOfferSuggestion(cur);
+  const show = offer || hasIdeas || loading || errored;
+  D.solveSuggest.hidden = !show;
+  if (!show) return;
+
+  const collapsed = hasIdeas && !!s.collapsed;
+  D.solveSuggest.classList.toggle('is-collapsed', collapsed);
+
+  D.solveSuggestToggle.hidden = !hasIdeas;
+  D.solveSuggestToggle.textContent = s.collapsed ? '펼치기' : '접기';
+  D.solveSuggestToggle.setAttribute('aria-expanded', s.collapsed ? 'false' : 'true');
+
+  D.solveSuggestNote.hidden = !hasIdeas;
+  D.solveSuggestNote.textContent = hasIdeas
+    ? '다음에 비슷한 문제를 만나면 떠올려 볼 아이디어예요. [노트에 저장]으로 아이디어 노트에 담아 둘 수 있어요.'
+    : '';
+
+  // 처음 받기 버튼 — 조건을 만족하고, 아직 결과·오류가 없을 때
+  // (호출 중에는 버튼을 숨기지 않고 비활성으로 둔 채 "생각하는 중…" 문구를 함께 보여 준다)
+  const showGo = offer && !hasIdeas && !errored;
+  D.solveSuggestBtn.hidden = !showGo;
+  D.solveSuggestBtn.disabled = loading || !showGo;
+
+  D.solveSuggestBusy.hidden = !loading;
+  D.solveSuggestBusy.textContent = loading ? 'AI가 핵심 아이디어를 생각하는 중…' : '';
+
+  D.solveSuggestError.hidden = !errored;
+  D.solveSuggestError.textContent = errored ? s.error || '' : '';
+  D.solveSuggestRetry.hidden = !errored;
+  D.solveSuggestRetry.disabled = loading;
+
+  D.solveSuggestList.hidden = !(hasIdeas && !collapsed);
+  D.solveSuggestList.textContent = '';
+  if (hasIdeas && !collapsed) {
+    ideas.forEach((it, i) => {
+      const titleText = it.title || `아이디어 ${i + 1}`;
+      const titleEl = mk('span', { class: 'suggest-card-title' });
+      titleEl.textContent = titleText;
+      const bodyEl = it.body ? mk('p', { class: 'suggest-card-body' }) : null;
+      if (bodyEl) bodyEl.textContent = it.body;
+      const saveBtn = mk('button', {
+        type: 'button',
+        class: 'btn btn-soft btn-sm suggest-save-btn',
+        dataset: { suggestSave: String(i) },
+        text: '노트에 저장',
+      });
+      const card = mk(
+        'article',
+        { class: 'suggest-card' },
+        mk(
+          'div',
+          { class: 'suggest-card-head' },
+          mk('span', { class: 'suggest-card-num', 'aria-hidden': 'true', text: String(i + 1) }),
+          titleEl,
+        ),
+        bodyEl,
+        mk('div', { class: 'suggest-card-actions' }, saveBtn),
+      );
+      D.solveSuggestList.append(card);
+      renderMath(titleEl);
+      if (bodyEl) renderMath(bodyEl);
+    });
+  }
+
+  const showFoot = hasIdeas && !collapsed;
+  D.solveSuggestFoot.hidden = !showFoot;
+  D.solveSuggestAgain.disabled = loading;
+  D.solveSuggestAgain.textContent = loading ? '다시 추천 중…' : '다시 추천';
 }
 
 function renderReveal(cur) {
@@ -1610,6 +2044,17 @@ function initUserPanel(hooks) {
   D.solveResult = $id('solve-result');
   D.solveResultTitle = $id('solve-result-title');
   D.solveResultReason = $id('solve-result-reason');
+  // 5단계: 핵심 아이디어 추천
+  D.solveSuggest = $id('solve-suggest');
+  D.solveSuggestToggle = $id('solve-suggest-toggle-btn');
+  D.solveSuggestNote = $id('solve-suggest-note');
+  D.solveSuggestBtn = $id('solve-suggest-btn');
+  D.solveSuggestBusy = $id('solve-suggest-busy');
+  D.solveSuggestError = $id('solve-suggest-error');
+  D.solveSuggestRetry = $id('solve-suggest-retry-btn');
+  D.solveSuggestList = $id('solve-suggest-list');
+  D.solveSuggestFoot = $id('solve-suggest-foot');
+  D.solveSuggestAgain = $id('solve-suggest-again-btn');
   D.solveReveal = $id('solve-reveal');
   D.solveAnswerValue = $id('solve-answer-value');
   D.solveSolution = $id('solve-solution');
@@ -1668,6 +2113,12 @@ function initUserPanel(hooks) {
   D.solveRetryGradeBtn.addEventListener('click', retryGrade);
   D.solveRevealBtn.addEventListener('click', handleReveal);
   D.solveNextBtn.addEventListener('click', handleNext);
+  // 5단계: 핵심 아이디어 추천 버튼(누를 때만 호출)
+  D.solveSuggestBtn.addEventListener('click', () => requestSuggestions());
+  D.solveSuggestRetry.addEventListener('click', () => requestSuggestions());
+  D.solveSuggestAgain.addEventListener('click', () => requestSuggestions());
+  D.solveSuggestToggle.addEventListener('click', toggleSuggestCollapsed);
+  D.solveSuggestList.addEventListener('click', onSuggestListClick);
   D.solveIdeaBtn.addEventListener('click', openWriteIdeaForCurrent);
   D.solveIdeaLinkBtn.addEventListener('click', openLinkIdeaForCurrent);
   D.solveNotesBtn.addEventListener('click', () => enterIdeas({ from: 'solve' }));
@@ -1783,4 +2234,10 @@ function onUserViewChange(visible, subjectId, ctx) {
   render();
 }
 
-export { initUserPanel, onUserViewChange, normalizeAnswer, isObjectiveProblem, statusOf };
+export {
+  initUserPanel,
+  onUserViewChange,
+  normalizeAnswer,
+  isObjectiveProblem,
+  statusOf,
+};

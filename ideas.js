@@ -7,6 +7,7 @@
      [글 고치기] · [연관 문제 빼기] · [삭제](확인)
    - 아이디어 쓰기/고치기 시트: 세부 카테고리 고르기(그 자리에서 '+'로 새 카테고리) + 여러 줄 글
      문제 화면에서 열면 problemIds에 그 문제가 자동으로 들어간다.
+     5단계: user.js 의 추천 아이디어 [노트에 저장]이 text(제목+본문)를 미리 채워 openComposeForProblem 을 부른다.
    - 기존 아이디어에 문제 연결 시트: 과목/전체 과목 목록 + 검색 → 고르면 problemIds에 문제 id 추가
      (이미 연결돼 있으면 '이미 연결됨' 표시·비활성)
    - 데이터 (규칙 변경 없음 — users/{uid} 하위는 본인 쓰기·본인/관리자 읽기):
@@ -19,8 +20,8 @@
                onIdeasChanged, exitIdeas, goSolve }
    ========================================================================== */
 
-import { SUBJECTS, STORAGE_KEYS } from './config.js?v=7';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=7';
+import { SUBJECTS, STORAGE_KEYS } from './config.js?v=8';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=8';
 
 const $id = (id) => document.getElementById(id);
 
@@ -1365,7 +1366,8 @@ async function openComposeForProblem(info) {
     mode: 'create',
     subjectId,
     categoryId: defaultCategoryForCreate(subjectId),
-    text: '',
+    // 5단계: 추천 아이디어 [노트에 저장]이 후보 글(제목+본문)을 미리 채워 넘긴다
+    text: o.text == null ? '' : String(o.text),
     problemId: o.problemId || null,
     problemLabel: o.label || '',
   });

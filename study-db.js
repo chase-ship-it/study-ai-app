@@ -17,6 +17,10 @@
    - /apps/studyApp/users/{uid}/ideas/{ideaId}         (4단계 — 아이디어 노트)
        { subject, categoryId, text, problemIds, createdAt, updatedAt }
        (categoryId 없으면 '' — 화면에선 '미분류')
+   - /apps/studyApp/users/{uid}/suggestions/{problemId} (5단계 — 추천 아이디어 캐시, 문제마다 1문서)
+       { problemId, ideas: [{ title, body }], createdAt }
+   - 관리자 화면(5단계)은 위 users/{uid}·하위 경로를 관리자 uid 대신 동생 uid로 읽는다(읽기 전용).
+     동생 uid는 users 컬렉션에서 email == USER_EMAIL 문서로 찾는다(findUserByEmail).
 
    - 보안 규칙: 두 계정 읽기, 관리자만 문제·카테고리 쓰기, 진행 기록은 본인만 쓰기 (firestore.rules 참고)
    - 날짜는 모두 ISO 문자열 (new Date().toISOString())
@@ -25,7 +29,7 @@
      이미 불러 둔 목록에서 계산한다.
    ========================================================================== */
 
-import { DATA_ROOT } from './config.js?v=7';
+import { DATA_ROOT } from './config.js?v=8';
 
 /** Firestore 오류 코드에서 짧은 안내 문구 만들기 */
 export function firestoreErrorCode(err) {
@@ -259,6 +263,51 @@ export function createStudyDb(db, fs) {
     await fs.deleteDoc(ideaDoc(uid, id));
   }
 
+  /* ---------------- 추천 아이디어 캐시 (5단계) ---------------- */
+
+  // 문서 id에 '/'는 못 쓰므로 방어적으로 바꾼다(문제 id는 보통 영숫자 자동 id)
+  const suggestionDoc = (uid, problemId) =>
+    fs.doc(db, ...root, 'users', uid, 'suggestions', String(problemId || '').replace(/\//g, '_'));
+
+  /** 저장된 추천 아이디어 → { problemId, ideas, createdAt } | null */
+  async function getSuggestion(uid, problemId) {
+    if (!uid || !problemId) return null;
+    const snap = await fs.getDoc(suggestionDoc(uid, problemId));
+    const exists = typeof snap.exists === 'function' ? snap.exists() : !!snap.exists;
+    if (!exists) return null;
+    return snap.data() || null;
+  }
+
+  /** 추천 아이디어 저장(덮어쓰기) — { problemId, ideas:[{title, body}], createdAt } */
+  async function saveSuggestion(uid, problemId, data) {
+    await fs.setDoc(suggestionDoc(uid, problemId), data);
+  }
+
+  /* ---------------- 관리자: 동생 계정 찾기 (5단계) ---------------- */
+
+  const usersCol = () => fs.collection(db, ...root, 'users');
+
+  /** 이메일로 사용자 문서 찾기 → { uid, ...data } | null */
+  async function findUserByEmail(email) {
+    const target = String(email || '').trim().toLowerCase();
+    if (!target) return null;
+    const pick = (docs) => {
+      for (const d of docs || []) {
+        const data = (typeof d.data === 'function' ? d.data() : d.data) || {};
+        if (String(data.email || '').trim().toLowerCase() === target) {
+          return { uid: String(d.id || ''), ...data };
+        }
+      }
+      return null;
+    };
+    const snap = await fs.getDocs(fs.query(usersCol(), fs.where('email', '==', target)));
+    const exact = pick(snap && snap.docs);
+    if (exact) return exact;
+    // 이메일 대소문자가 다르게 저장돼 있을 수 있어 목록에서 한 번 더 찾는다(users 문서는 몇 개 안 됨)
+    const all = await fs.getDocs(usersCol());
+    return pick(all && all.docs);
+  }
+
   /**
    * 연관 문제 배지에 필요한 최소 정보만 읽는다.
    * 문제 문서는 사진 때문에 크지만, 연관된 문제 id만 getDoc으로 하나씩(캐시는 호출부에서) 읽는다.
@@ -301,5 +350,8 @@ export function createStudyDb(db, fs) {
     updateIdea,
     deleteIdea,
     getProblemMeta,
+    getSuggestion,
+    saveSuggestion,
+    findUserByEmail,
   };
 }

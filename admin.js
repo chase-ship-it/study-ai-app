@@ -1,15 +1,17 @@
 /* ==========================================================================
-   admin.js — 공부방 2단계: 관리자(문제 등록) 화면
+   admin.js — 공부방 2~5단계: 관리자(문제 등록 + 동생 현황) 화면
 
    - 과목별 카테고리(추가·이름 바꾸기·순서·삭제)와 문제 목록
    - 문제 등록/수정 시트: 사진 압축(최대 3장) · 풀이(KaTeX 미리보기) ·
      정답 · 보기(객관식) · 힌트(직접 또는 Worker /api/hints 초안)
+   - 5단계 [동생 현황]: 동생 계정의 진행 현황(과목·카테고리별 집계), 틀린 문제 목록,
+     아이디어 읽기 전용 목록·상세 — 모두 읽기 전용 (users/{동생uid}/... 를 관리자가 읽는다)
    - Firestore 경로·동작은 study-db.js, 규칙은 firestore.rules 참고
    - app.js 가 initAdminPanel(hooks) 와 onAdminViewChange(visible, subjectId) 를 부른다.
    ========================================================================== */
 
-import { WORKER_URL, STORAGE_KEYS, SUBJECTS } from './config.js?v=7';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=7';
+import { WORKER_URL, STORAGE_KEYS, SUBJECTS, USER_EMAIL } from './config.js?v=8';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=8';
 
 const $id = (id) => document.getElementById(id);
 
@@ -52,6 +54,18 @@ const A = {
   previewTimer: null,
 
   confirmResolve: null,
+
+  // 5단계: 동생 현황 (읽기 전용 시트)
+  brother: {
+    open: false,
+    status: 'idle', // 'idle' | 'loading' | 'ready' | 'error' | 'empty'
+    error: '',
+    emptyText: '',
+    token: 0,
+    data: null, // { uid, progress, catsBySubject, countsByCat, metaById, ideas, ideaCats }
+    selectedSubject: '', // '' = 전체
+    ideaDetailId: null,
+  },
 };
 
 /** DOM 참조 (bindDom 에서 채움) */
@@ -174,6 +188,210 @@ function describeSaveError(err) {
     return '문제 내용이 너무 커요. 사진을 줄이거나 장수를 줄여 주세요.';
   }
   return describeError(err, '저장하지 못했어요');
+}
+
+/* ======================================================================
+   5단계: 동생 현황 — 순수 집계 (단위 확인용으로 export)
+   ====================================================================== */
+
+function statusBucket(rec) {
+  const s = rec && typeof rec === 'object' ? rec.status : '';
+  if (s === 'correct') return 'correct';
+  if (s === 'incorrect') return 'incorrect';
+  if (s === 'revealed') return 'revealed';
+  return '';
+}
+
+/**
+ * 과목별·카테고리별 현황 집계 (클라이언트 계산, 색인 없음)
+ * - countsByCat: categoryId -> 문제 수(number) | null·undefined(모름)
+ * - progress: problemId -> 진행 기록 문서
+ * - 안 푼 = (확인한 문제 총수) - (맞음+틀림+답 봄). 모르는 카테고리가 있으면 총·안 푼은 null
+ * - 카테고리가 지워진 기록은 '(카테고리 없음)' 행으로 따로 세어 보여 준다
+ * 반환: { bySubject, catRows, totals }
+ */
+export function aggregateBrotherStatus(opts) {
+  const o = opts || {};
+  const subjects = Array.isArray(o.subjects) ? o.subjects : [];
+  const catsBySubject = o.catsBySubject || {};
+  const countsByCat = o.countsByCat || {};
+  const progress = o.progress || {};
+  const records = Object.keys(progress)
+    .map((k) => progress[k])
+    .filter((r) => r && typeof r === 'object');
+
+  const bySubject = {};
+  const catRows = {};
+  const totals = { correct: 0, incorrect: 0, revealed: 0, none: 0, total: 0, unknownCats: 0 };
+  let knownTotalSum = 0;
+
+  for (const subj of subjects) {
+    const sid = subj.id;
+    const cats = Array.isArray(catsBySubject[sid]) ? catsBySubject[sid] : [];
+    const rows = {};
+    const order = [];
+    let total = 0;
+    let unknownCats = 0;
+    for (const cat of cats) {
+      const raw = countsByCat[cat.id];
+      const known = typeof raw === 'number' && Number.isFinite(raw);
+      if (known) total += raw;
+      else unknownCats += 1;
+      const row = {
+        categoryId: String(cat.id),
+        name: String(cat.name || ''),
+        total: known ? raw : null,
+        correct: 0,
+        incorrect: 0,
+        revealed: 0,
+        none: null,
+      };
+      rows[cat.id] = row;
+      order.push(row);
+    }
+    const sum = { correct: 0, incorrect: 0, revealed: 0 };
+    let other = null;
+    for (const rec of records) {
+      if (rec.subject !== sid) continue;
+      const key = statusBucket(rec);
+      if (!key) continue;
+      sum[key] += 1;
+      const cid = rec.categoryId == null ? '' : String(rec.categoryId);
+      const row = rows[cid];
+      if (row) {
+        row[key] += 1;
+      } else {
+        if (!other) {
+          other = {
+            categoryId: '',
+            name: '(카테고리 없음)',
+            total: null,
+            correct: 0,
+            incorrect: 0,
+            revealed: 0,
+            none: null,
+          };
+        }
+        other[key] += 1;
+      }
+    }
+    for (const row of order) {
+      row.none = row.total != null ? Math.max(0, row.total - (row.correct + row.incorrect + row.revealed)) : null;
+    }
+    if (other) order.push(other);
+    const done = sum.correct + sum.incorrect + sum.revealed;
+    bySubject[sid] = {
+      subjectId: sid,
+      correct: sum.correct,
+      incorrect: sum.incorrect,
+      revealed: sum.revealed,
+      none: unknownCats > 0 ? null : Math.max(0, total - done),
+      total: unknownCats > 0 ? null : total,
+      unknownCats,
+    };
+    catRows[sid] = order;
+    totals.correct += sum.correct;
+    totals.incorrect += sum.incorrect;
+    totals.revealed += sum.revealed;
+    totals.unknownCats += unknownCats;
+    if (unknownCats === 0) knownTotalSum += total;
+  }
+
+  totals.total = totals.unknownCats > 0 ? null : knownTotalSum;
+  const doneAll = totals.correct + totals.incorrect + totals.revealed;
+  totals.none = totals.total != null ? Math.max(0, totals.total - doneAll) : null;
+  return { bySubject, catRows, totals };
+}
+
+/**
+ * 틀린 문제 목록(status 'incorrect') — 과목 순서 → 카테고리 순서 → 문제 번호 → id 순.
+ * metaById: problemId -> { number, subject, categoryId } | null(삭제됨) | 'failed' | undefined
+ */
+export function collectWrongRecords(opts) {
+  const o = opts || {};
+  const subjects = Array.isArray(o.subjects) ? o.subjects : [];
+  const catsBySubject = o.catsBySubject || {};
+  const progress = o.progress || {};
+  const metaById = o.metaById || {};
+  const subjOrder = {};
+  subjects.forEach((s, i) => {
+    subjOrder[s.id] = i;
+  });
+  const catIndex = (sid, cid) => {
+    const cats = catsBySubject[sid] || [];
+    const i = cats.findIndex((c) => c.id === cid);
+    return i < 0 ? 9999 : i;
+  };
+  const list = [];
+  for (const key of Object.keys(progress)) {
+    const rec = progress[key];
+    if (!rec || typeof rec !== 'object' || rec.status !== 'incorrect') continue;
+    const pid = String(rec.problemId || key);
+    const meta = metaById[pid];
+    const metaOk = meta && typeof meta === 'object';
+    const subject = String(rec.subject || (metaOk && meta.subject) || '');
+    const categoryId =
+      rec.categoryId != null ? String(rec.categoryId) : metaOk ? String(meta.categoryId || '') : '';
+    const number =
+      metaOk && meta.number != null && Number.isFinite(Number(meta.number)) ? Number(meta.number) : null;
+    const cats = catsBySubject[subject] || [];
+    const cat = cats.find((c) => c.id === categoryId);
+    list.push({
+      problemId: pid,
+      subject,
+      categoryId,
+      categoryName: cat ? String(cat.name || '') : '',
+      number,
+      deleted: meta === null,
+      metaFailed: meta === 'failed',
+      lastAnswer: String(rec.lastAnswer == null ? '' : rec.lastAnswer),
+      reason: String(rec.reason == null ? '' : rec.reason),
+      verdict: String(rec.verdict == null ? '' : rec.verdict),
+      updatedAt: String(rec.updatedAt || rec.createdAt || ''),
+    });
+  }
+  list.sort((a, b) => {
+    const sa = subjOrder[a.subject] == null ? 99 : subjOrder[a.subject];
+    const sb = subjOrder[b.subject] == null ? 99 : subjOrder[b.subject];
+    if (sa !== sb) return sa - sb;
+    const ca = catIndex(a.subject, a.categoryId);
+    const cb = catIndex(b.subject, b.categoryId);
+    if (ca !== cb) return ca - cb;
+    const na = a.number == null ? Infinity : a.number;
+    const nb = b.number == null ? Infinity : b.number;
+    if (na !== nb) return na < nb ? -1 : 1;
+    return a.problemId.localeCompare(b.problemId);
+  });
+  return list;
+}
+
+function formatWhen(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!d || typeof d.getTime !== 'function' || Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const day = d.getDate();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}. ${m}. ${day}. ${hh}:${mm}`;
+}
+
+function renderAdminMath(el) {
+  if (!el) return;
+  if (typeof window !== 'undefined' && typeof window.renderMathInElement === 'function') {
+    try {
+      window.renderMathInElement(el, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '$', right: '$', display: false },
+        ],
+        throwOnError: false,
+      });
+    } catch (err) {
+      /* 수식이 깨져도 글은 그대로 보인다 */
+    }
+  }
 }
 
 /* ---------- 확인 대화상자 ---------- */
@@ -977,7 +1195,7 @@ function openSheet(sheet, triggerEl) {
   D.sheetBody.scrollTop = 0;
 
   D.problemSheet.hidden = false;
-  document.body.classList.add('sheet-open');
+  syncAdminSheetOpen();
 
   renderPhotos();
   renderSolutionPreview();
@@ -1044,7 +1262,7 @@ function closeSheetForce() {
     A.previewTimer = null;
   }
   D.problemSheet.hidden = true;
-  document.body.classList.remove('sheet-open');
+  syncAdminSheetOpen();
   D.photoInput.value = '';
   const trigger = A.lastTrigger;
   A.lastTrigger = null;
@@ -1617,6 +1835,436 @@ async function handleSave() {
 }
 
 /* ======================================================================
+   5단계: 동생 현황 (읽기 전용 시트 · 동생 아이디어 상세 시트)
+   ====================================================================== */
+
+/** 관리자 화면의 시트(문제 시트 · 동생 현황 · 동생 아이디어) 중 하나라도 열려 있으면 body.sheet-open */
+function syncAdminSheetOpen() {
+  const any =
+    (D.problemSheet && !D.problemSheet.hidden) ||
+    (D.brotherLayer && !D.brotherLayer.hidden) ||
+    (D.biLayer && !D.biLayer.hidden);
+  document.body.classList.toggle('sheet-open', !!any);
+}
+
+function openBrotherStatus() {
+  const b = A.brother;
+  closeBrotherIdeaDetail();
+  b.open = true;
+  D.brotherLayer.hidden = false;
+  syncAdminSheetOpen();
+  try {
+    D.brotherClose.focus();
+  } catch (err) {
+    /* noop */
+  }
+  // 열 때마다 새로 읽는다 — 그동안 동생이 푼 기록이 반영되게
+  loadBrotherStatus();
+}
+
+function closeBrotherStatus() {
+  const b = A.brother;
+  b.token += 1; // 진행 중인 로드 결과는 버린다
+  b.open = false;
+  b.ideaDetailId = null;
+  if (D.brotherLayer) D.brotherLayer.hidden = true;
+  if (D.biLayer) D.biLayer.hidden = true;
+  syncAdminSheetOpen();
+}
+
+function newBrotherData() {
+  return {
+    uid: '',
+    progress: {},
+    catsBySubject: {},
+    countsByCat: {},
+    metaById: {},
+    ideas: [],
+    ideaCats: [],
+  };
+}
+
+async function loadBrotherStatus() {
+  const b = A.brother;
+  const token = ++b.token;
+  b.status = 'loading';
+  b.error = '';
+  b.emptyText = '';
+  renderBrotherStatus();
+
+  let db;
+  try {
+    db = ensureDb();
+  } catch (err) {
+    if (token !== b.token) return;
+    b.status = 'error';
+    b.error = describeError(err, '동생 현황을 불러오지 못했어요');
+    renderBrotherStatus();
+    return;
+  }
+
+  try {
+    // 1) 동생 uid 찾기 — users 컬렉션에서 email == USER_EMAIL
+    const user = await db.findUserByEmail(USER_EMAIL);
+    if (token !== b.token) return;
+    if (!user || !user.uid) {
+      b.status = 'empty';
+      b.emptyText = '동생이 아직 앱에서 문제를 풀지 않았어요';
+      b.data = newBrotherData();
+      renderBrotherStatus();
+      return;
+    }
+    const uid = String(user.uid);
+
+    // 2) 진행 기록 · 아이디어 · 세부 카테고리 (동생 uid 아래, 관리자 읽기 허용)
+    const results = await Promise.all([
+      db.getAllProgress(uid),
+      db.getAllIdeas(uid),
+      db.listIdeaCategories(uid),
+    ]);
+    if (token !== b.token) return;
+    const progress = results[0] && typeof results[0] === 'object' ? results[0] : {};
+    const ideas = Array.isArray(results[1]) ? results[1] : [];
+    const ideaCats = Array.isArray(results[2]) ? results[2] : [];
+
+    // 3) 과목별 카테고리(이름·순서)와 카테고리별 문제 수(count 쿼리 — 문제 문서를 내려받지 않는다)
+    const catsBySubject = {};
+    for (const s of SUBJECTS) {
+      const cats = await db.listCategories(s.id);
+      if (token !== b.token) return;
+      catsBySubject[s.id] = Array.isArray(cats) ? cats : [];
+    }
+    const catIds = [];
+    for (const s of SUBJECTS) {
+      for (const c of catsBySubject[s.id] || []) catIds.push(c.id);
+    }
+    const countsByCat = catIds.length ? await db.countProblemsByCategory(catIds) : {};
+    if (token !== b.token) return;
+
+    // 4) 번호를 보여 줄 문제만 getDoc — 틀린 문제 전부와 아이디어에 연결된 문제
+    const metaIds = [];
+    const needMeta = (pid) => {
+      if (!pid || typeof pid !== 'string') return;
+      if (metaIds.includes(pid)) return;
+      metaIds.push(pid);
+    };
+    for (const key of Object.keys(progress)) {
+      const rec = progress[key];
+      if (rec && rec.status === 'incorrect') needMeta(String(rec.problemId || key));
+    }
+    for (const it of ideas) {
+      for (const pid of Array.isArray(it && it.problemIds) ? it.problemIds : []) needMeta(pid);
+    }
+    const metaById = {};
+    await Promise.all(
+      metaIds.map(async (pid) => {
+        try {
+          metaById[pid] = await db.getProblemMeta(pid);
+        } catch (err) {
+          metaById[pid] = 'failed';
+        }
+      }),
+    );
+    if (token !== b.token) return;
+
+    b.data = { uid, progress, catsBySubject, countsByCat, metaById, ideas, ideaCats };
+    b.status = 'ready';
+    renderBrotherStatus();
+  } catch (err) {
+    if (token !== b.token) return;
+    b.status = 'error';
+    b.error = describeError(err, '동생 현황을 불러오지 못했어요');
+    renderBrotherStatus();
+  }
+}
+
+function brotherIdeaSubjectCats(d) {
+  return Array.isArray(d && d.ideaCats) ? d.ideaCats : [];
+}
+
+function brotherIdeaCatName(idea, d) {
+  if (!idea || !idea.categoryId) return '미분류';
+  const cat = brotherIdeaSubjectCats(d).find((c) => c && c.id === idea.categoryId);
+  return cat && cat.name ? String(cat.name) : '미분류';
+}
+
+/** 동생 아이디어에 연결된 문제 라벨 목록 — '수학 · 공통수학1 · 3번' (읽기 전용 글자) */
+function brotherIdeaProblemLabels(idea, d) {
+  const pids = Array.isArray(idea && idea.problemIds) ? idea.problemIds : [];
+  const out = [];
+  for (const pid of pids) {
+    const meta = d && d.metaById ? d.metaById[pid] : undefined;
+    if (meta && typeof meta === 'object') {
+      const cats = (d.catsBySubject && d.catsBySubject[meta.subject]) || [];
+      const cat = cats.find((c) => c.id === meta.categoryId);
+      const parts = [subjectLabelOf(meta.subject)];
+      if (cat && cat.name) parts.push(String(cat.name));
+      if (meta.number != null) parts.push(`${meta.number}번`);
+      out.push(parts.join(' · '));
+    } else if (meta === null) {
+      out.push('삭제된 문제');
+    } else {
+      out.push('문제 정보를 불러오지 못했어요');
+    }
+  }
+  return out;
+}
+
+function sortBrotherIdeas(list) {
+  return (Array.isArray(list) ? list.slice() : []).sort((a, b) => {
+    const ua = String((a && a.updatedAt) || '');
+    const ub = String((b && b.updatedAt) || '');
+    if (ua !== ub) return ua < ub ? 1 : -1;
+    const ca = String((a && a.createdAt) || '');
+    const cb = String((b && b.createdAt) || '');
+    if (ca !== cb) return ca < cb ? 1 : -1;
+    return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+  });
+}
+
+function renderBrotherSubjectChips(selected) {
+  D.brotherSubjectChips.textContent = '';
+  const mkChip = (value, label) => {
+    const active = selected === value;
+    return mk('button', {
+      type: 'button',
+      class: `btn-chip brother-subject-chip${active ? ' is-active' : ''}`,
+      role: 'tab',
+      'aria-selected': active ? 'true' : 'false',
+      dataset: { brotherSubject: value },
+      text: label,
+    });
+  };
+  D.brotherSubjectChips.append(mkChip('', '전체'));
+  for (const s of SUBJECTS) D.brotherSubjectChips.append(mkChip(s.id, s.label));
+}
+
+function renderBrotherStatus() {
+  if (!D.brotherLayer) return;
+  const b = A.brother;
+  D.brotherLoading.hidden = b.status !== 'loading';
+  D.brotherError.hidden = b.status !== 'error';
+  D.brotherErrorText.textContent = b.status === 'error' ? b.error || '' : '';
+  D.brotherEmpty.hidden = b.status !== 'empty';
+  D.brotherEmptyText.textContent = b.status === 'empty' ? b.emptyText || '' : '';
+  D.brotherContent.hidden = b.status !== 'ready';
+  D.brotherRefresh.disabled = b.status === 'loading';
+  D.brotherRefresh.textContent = b.status === 'loading' ? '불러오는 중…' : '새로고침';
+  // 오류일 때만 [다시 시도]가 아니라 본문 숨김 상태에서도 보인다
+  if (b.status === 'loading') {
+    D.brotherContent.hidden = true;
+  }
+  if (b.status !== 'ready' || !b.data) return;
+
+  const d = b.data;
+  const agg = aggregateBrotherStatus({
+    subjects: SUBJECTS,
+    catsBySubject: d.catsBySubject,
+    countsByCat: d.countsByCat,
+    progress: d.progress,
+  });
+  const t = agg.totals;
+  const fmt = (n) => (n == null ? '?' : String(n));
+
+  D.brotherSummary.textContent = `맞음 ${t.correct} · 틀림 ${t.incorrect} · 답 봄 ${t.revealed} · 안 푼 ${fmt(t.none)} (전체 ${fmt(t.total)})`;
+
+  // 과목별 표
+  D.brotherSubjectBody.textContent = '';
+  for (const s of SUBJECTS) {
+    const row = agg.bySubject[s.id];
+    if (!row) continue;
+    D.brotherSubjectBody.append(
+      mk(
+        'tr',
+        { dataset: { subject: s.id } },
+        mk('th', { scope: 'row', text: s.label }),
+        mk('td', { class: row.correct ? 'is-correct' : '', text: String(row.correct) }),
+        mk('td', { class: row.incorrect ? 'is-incorrect' : '', text: String(row.incorrect) }),
+        mk('td', { class: row.revealed ? 'is-revealed' : '', text: String(row.revealed) }),
+        mk('td', { text: fmt(row.none) }),
+        mk('td', { text: fmt(row.total) }),
+      ),
+    );
+  }
+
+  D.brotherCountNote.hidden = t.unknownCats === 0;
+  D.brotherCountNote.textContent =
+    t.unknownCats > 0
+      ? `문제 수를 확인하지 못한 카테고리가 ${t.unknownCats}개 있어, 그 과목의 안 푼 개수와 전체는 '?'로 표시했어요.`
+      : '';
+
+  // 자체 과목 선택 ('' = 전체)
+  const selected =
+    b.selectedSubject && SUBJECTS.some((s) => s.id === b.selectedSubject) ? b.selectedSubject : '';
+  b.selectedSubject = selected;
+  renderBrotherSubjectChips(selected);
+
+  // 카테고리별 요약 — 과목을 골랐을 때만
+  D.brotherCatBody.textContent = '';
+  const catRows = selected ? agg.catRows[selected] || [] : [];
+  D.brotherCatTable.hidden = !selected || catRows.length === 0;
+  if (!selected) {
+    D.brotherCatEmpty.hidden = false;
+    D.brotherCatEmpty.textContent = '과목을 고르면 카테고리별 맞음·틀림·안 푼을 볼 수 있어요.';
+  } else if (catRows.length === 0) {
+    D.brotherCatEmpty.hidden = false;
+    D.brotherCatEmpty.textContent = '이 과목에는 아직 카테고리가 없어요.';
+  } else {
+    D.brotherCatEmpty.hidden = true;
+    D.brotherCatEmpty.textContent = '';
+    for (const row of catRows) {
+      D.brotherCatBody.append(
+        mk(
+          'tr',
+          null,
+          mk('th', { scope: 'row', text: row.name || '(이름 없음)' }),
+          mk('td', { text: String(row.correct) }),
+          mk('td', { text: String(row.incorrect) }),
+          mk('td', { text: fmt(row.none) }),
+          mk('td', { text: fmt(row.total) }),
+        ),
+      );
+    }
+  }
+
+  // 틀린 문제 목록 — 과목을 골랐으면 그 과목만
+  const wrongAll = collectWrongRecords({
+    subjects: SUBJECTS,
+    catsBySubject: d.catsBySubject,
+    progress: d.progress,
+    metaById: d.metaById,
+  });
+  const wrong = selected ? wrongAll.filter((w) => w.subject === selected) : wrongAll;
+  D.brotherWrongTitle.textContent = selected
+    ? `${subjectLabelOf(selected)} · 틀린 문제 ${wrong.length}`
+    : `틀린 문제 ${wrong.length}`;
+  D.brotherWrongList.textContent = '';
+  D.brotherWrongEmpty.hidden = wrong.length > 0;
+  D.brotherWrongEmpty.textContent = selected
+    ? '이 과목에는 틀린 문제가 없어요.'
+    : '틀린 문제가 없어요.';
+  for (const w of wrong) {
+    const numText =
+      w.number != null ? `${w.number}번` : w.deleted ? '삭제된 문제' : w.metaFailed ? '번호 미확인' : '번호 없음';
+    const pos = [subjectLabelOf(w.subject), w.categoryName, numText].filter(Boolean).join(' · ');
+    const when = formatWhen(w.updatedAt);
+    const children = [
+      mk(
+        'div',
+        { class: 'brother-wrong-top' },
+        mk('span', { class: 'brother-wrong-pos', text: pos }),
+        when ? mk('span', { class: 'brother-wrong-date', text: `최근 ${when}` }) : null,
+      ),
+    ];
+    if (w.verdict === 'uncertain') {
+      children.push(
+        mk('span', { class: 'brother-wrong-tag is-uncertain', text: 'AI가 확실히 판단하지 못했어요' }),
+      );
+    }
+    children.push(
+      mk(
+        'p',
+        { class: 'brother-wrong-answer' },
+        mk('span', { class: 'brother-wrong-label', text: '동생 답' }),
+        mk('span', { class: 'brother-wrong-answer-text', text: w.lastAnswer || '(비어 있음)' }),
+      ),
+    );
+    if (w.reason) {
+      children.push(
+        mk(
+          'p',
+          { class: 'brother-wrong-reason' },
+          mk('span', { class: 'brother-wrong-label', text: 'AI' }),
+          mk('span', { class: 'brother-wrong-reason-text', text: w.reason }),
+        ),
+      );
+    }
+    D.brotherWrongList.append(mk('article', { class: 'brother-wrong-card', dataset: { problemId: w.problemId } }, children));
+  }
+
+  // 동생 아이디어 목록(보기 전용)
+  const ideas = sortBrotherIdeas(d.ideas);
+  D.brotherIdeasTitle.textContent = `동생 아이디어 ${ideas.length}`;
+  D.brotherIdeaList.textContent = '';
+  D.brotherIdeaEmpty.hidden = ideas.length > 0;
+  for (const idea of ideas) {
+    const labels = brotherIdeaProblemLabels(idea, d);
+    const when = formatWhen(idea.updatedAt || idea.createdAt);
+    const preview = String(idea.text == null ? '' : idea.text).replace(/\s+/g, ' ').trim();
+    const metaParts = [];
+    if (labels.length) {
+      metaParts.push(`연관 문제: ${labels[0]}${labels.length > 1 ? ` 외 ${labels.length - 1}개` : ''}`);
+    }
+    if (when) metaParts.push(`고친 날 ${when}`);
+    D.brotherIdeaList.append(
+      mk(
+        'button',
+        { type: 'button', class: 'brother-idea-card', dataset: { brotherIdea: String(idea.id) } },
+        mk(
+          'span',
+          { class: 'brother-idea-top' },
+          mk('span', { class: 'brother-idea-subj', text: subjectLabelOf(idea.subject) }),
+          mk('span', { class: 'brother-idea-cat', text: brotherIdeaCatName(idea, d) }),
+        ),
+        mk('span', { class: 'brother-idea-text', text: preview || '(빈 글)' }),
+        metaParts.length ? mk('span', { class: 'brother-idea-meta', text: metaParts.join(' · ') }) : null,
+      ),
+    );
+  }
+}
+
+/** 동생 아이디어 읽기 전용 상세 */
+function openBrotherIdeaDetail(ideaId) {
+  const b = A.brother;
+  const d = b.data;
+  if (!d) return;
+  const idea = (d.ideas || []).find((it) => it && it.id === ideaId);
+  if (!idea) return;
+  b.ideaDetailId = String(ideaId);
+  const when = formatWhen(idea.updatedAt || idea.createdAt);
+  const parts = [subjectLabelOf(idea.subject), brotherIdeaCatName(idea, d)];
+  if (when) parts.push(`고친 날 ${when}`);
+  D.biMeta.textContent = parts.join(' · ');
+  D.biText.textContent = String(idea.text == null ? '' : idea.text);
+  renderAdminMath(D.biText);
+  D.biProblems.textContent = '';
+  const labels = brotherIdeaProblemLabels(idea, d);
+  D.biProblemsEmpty.hidden = labels.length > 0;
+  for (const label of labels) D.biProblems.append(mk('span', { class: 'bi-problem-chip', text: label }));
+  D.biLayer.hidden = false;
+  syncAdminSheetOpen();
+  try {
+    D.biClose.focus();
+  } catch (err) {
+    /* noop */
+  }
+}
+
+function closeBrotherIdeaDetail() {
+  const b = A.brother;
+  b.ideaDetailId = null;
+  if (D.biLayer) D.biLayer.hidden = true;
+  if (D.biText) D.biText.textContent = '';
+  if (D.biProblems) D.biProblems.textContent = '';
+  syncAdminSheetOpen();
+}
+
+function onBrotherStatusClick(ev) {
+  const t = ev.target;
+  if (!t || typeof t.closest !== 'function') return;
+  const chip = t.closest('button[data-brother-subject]');
+  if (chip) {
+    const v = chip.dataset.brotherSubject || '';
+    if (A.brother.selectedSubject === v) return;
+    A.brother.selectedSubject = v;
+    renderBrotherStatus();
+    return;
+  }
+  const idea = t.closest('button[data-brother-idea]');
+  if (idea) openBrotherIdeaDetail(idea.dataset.brotherIdea);
+}
+
+/* ======================================================================
    화면 전환 훅 · 이벤트 연결
    ====================================================================== */
 
@@ -1787,6 +2435,57 @@ function initAdminPanel(hooks) {
     });
   }
 
+  /* --- 5단계: 동생 현황 (읽기 전용 시트) --- */
+  D.brotherBtn = $id('admin-status-btn');
+  D.brotherLayer = $id('brother-status-layer');
+  D.brotherBackdrop = $id('brother-status-backdrop');
+  D.brotherCard = $id('brother-status-card');
+  D.brotherClose = $id('brother-status-close');
+  D.brotherCloseBtn = $id('brother-status-close-btn');
+  D.brotherRefresh = $id('brother-status-refresh-btn');
+  D.brotherLoading = $id('brother-status-loading');
+  D.brotherError = $id('brother-status-error');
+  D.brotherErrorText = $id('brother-status-error-text');
+  D.brotherRetry = $id('brother-status-retry-btn');
+  D.brotherEmpty = $id('brother-status-empty');
+  D.brotherEmptyText = $id('brother-status-empty-text');
+  D.brotherContent = $id('brother-status-content');
+  D.brotherSummary = $id('brother-summary');
+  D.brotherSubjectBody = $id('brother-subject-body');
+  D.brotherCountNote = $id('brother-count-note');
+  D.brotherSubjectChips = $id('brother-subject-chips');
+  D.brotherCatEmpty = $id('brother-cat-empty');
+  D.brotherCatTable = $id('brother-cat-table');
+  D.brotherCatBody = $id('brother-cat-body');
+  D.brotherWrongTitle = $id('brother-wrong-title');
+  D.brotherWrongList = $id('brother-wrong-list');
+  D.brotherWrongEmpty = $id('brother-wrong-empty');
+  D.brotherIdeasTitle = $id('brother-ideas-title');
+  D.brotherIdeaList = $id('brother-idea-list');
+  D.brotherIdeaEmpty = $id('brother-idea-empty');
+  D.biLayer = $id('brother-idea-layer');
+  D.biBackdrop = $id('brother-idea-backdrop');
+  D.biCard = $id('brother-idea-card');
+  D.biClose = $id('brother-idea-close');
+  D.biCloseBtn = $id('brother-idea-close-btn');
+  D.biMeta = $id('brother-idea-meta');
+  D.biText = $id('brother-idea-text');
+  D.biProblems = $id('brother-idea-problems');
+  D.biProblemsEmpty = $id('brother-idea-problems-empty');
+
+  if (D.brotherBtn) D.brotherBtn.addEventListener('click', openBrotherStatus);
+  if (D.brotherClose) D.brotherClose.addEventListener('click', closeBrotherStatus);
+  if (D.brotherCloseBtn) D.brotherCloseBtn.addEventListener('click', closeBrotherStatus);
+  if (D.brotherBackdrop) D.brotherBackdrop.addEventListener('click', closeBrotherStatus);
+  if (D.brotherRefresh) D.brotherRefresh.addEventListener('click', () => loadBrotherStatus());
+  if (D.brotherRetry) D.brotherRetry.addEventListener('click', () => loadBrotherStatus());
+  if (D.brotherSubjectChips) D.brotherSubjectChips.addEventListener('click', onBrotherStatusClick);
+  if (D.brotherIdeaList) D.brotherIdeaList.addEventListener('click', onBrotherStatusClick);
+  if (D.biClose) D.biClose.addEventListener('click', closeBrotherIdeaDetail);
+  if (D.biCloseBtn) D.biCloseBtn.addEventListener('click', closeBrotherIdeaDetail);
+  if (D.biBackdrop) D.biBackdrop.addEventListener('click', closeBrotherIdeaDetail);
+  renderBrotherStatus();
+
   /* --- ESC --- */
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
@@ -1798,6 +2497,16 @@ function initAdminPanel(hooks) {
     if (A.sheet) {
       ev.preventDefault();
       requestCloseSheet();
+      return;
+    }
+    if (A.brother.ideaDetailId) {
+      ev.preventDefault();
+      closeBrotherIdeaDetail();
+      return;
+    }
+    if (A.brother.open) {
+      ev.preventDefault();
+      closeBrotherStatus();
     }
   });
 
@@ -1815,6 +2524,7 @@ function onAdminViewChange(visible, subjectId) {
   if (!visible) {
     A.visible = false;
     if (A.sheet) closeSheetForce();
+    if (A.brother.open || A.brother.ideaDetailId) closeBrotherStatus();
     return;
   }
   const wasVisible = A.visible;
@@ -1839,4 +2549,4 @@ function onAdminViewChange(visible, subjectId) {
   loadCategories();
 }
 
-export { initAdminPanel, onAdminViewChange };
+export { initAdminPanel, onAdminViewChange, aggregateBrotherStatus, collectWrongRecords };

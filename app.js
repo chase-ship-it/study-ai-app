@@ -7,6 +7,7 @@
    - 역할 구분: ADMIN_EMAIL → 관리자, USER_EMAIL → 사용자, 그 밖의 계정 → 안내 후 즉시 로그아웃
    - 3단계: 관리자는 [동생 화면 미리보기]로 관리자 계정 그대로 사용자 화면을 볼 수 있다
      (상태 state.preview — 로그아웃·계정 변경 시 해제)
+   - 5단계: 홈 화면에 추가 안내 시트(install-guide.js)를 초기화하고, 로그아웃 시 닫는다
    - 비밀값 없음. 설정은 config.js 참고.
    ========================================================================== */
 
@@ -21,10 +22,11 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=7';
+} from './config.js?v=8';
 
-import { initAdminPanel, onAdminViewChange } from './admin.js?v=7';
-import { initUserPanel, onUserViewChange } from './user.js?v=7';
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=8';
+import { initUserPanel, onUserViewChange } from './user.js?v=8';
+import { initInstallGuide, closeInstallGuide } from './install-guide.js?v=8';
 
 /* ---------- DOM ---------- */
 
@@ -436,6 +438,7 @@ function applyUser(user) {
     state.email = '';
     state.rejectedEmail = user.email || '알 수 없는 계정';
     state.loginError = '';
+    closeInstallGuide();
     render();
     if (fb) {
       fb.authMod.signOut(fb.auth).catch((err) => {
@@ -449,6 +452,7 @@ function applyUser(user) {
   state.email = '';
   state.role = null;
   state.preview = false;
+  closeInstallGuide();
   if (state.phase !== 'forbidden') state.phase = 'login';
   render();
 }
@@ -461,6 +465,7 @@ function resetToLogin() {
   state.rejectedEmail = '';
   state.loginError = '';
   state.authChecked = true;
+  closeInstallGuide();
   render();
 }
 
@@ -595,6 +600,7 @@ function init() {
     // 4단계: 아이디어의 연관 문제로 점프할 때 과목 탭을 바꾼다
     selectSubject: (id) => selectSubject(normalizeSubjectId(id)),
   });
+  initInstallGuide(); // 5단계: 홈 화면에 추가하는 법 안내 시트
   els.tabs.addEventListener('keydown', handleTabsKeydown);
   els.loginBtn.addEventListener('click', handleLoginClick);
   els.topbarLogout.addEventListener('click', handleSignOut);
