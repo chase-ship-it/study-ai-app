@@ -21,10 +21,10 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=6';
+} from './config.js?v=7';
 
-import { initAdminPanel, onAdminViewChange } from './admin.js?v=6';
-import { initUserPanel, onUserViewChange } from './user.js?v=6';
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=7';
+import { initUserPanel, onUserViewChange } from './user.js?v=7';
 
 /* ---------- DOM ---------- */
 
@@ -592,6 +592,8 @@ function init() {
       state.preview = false;
       render();
     },
+    // 4단계: 아이디어의 연관 문제로 점프할 때 과목 탭을 바꾼다
+    selectSubject: (id) => selectSubject(normalizeSubjectId(id)),
   });
   els.tabs.addEventListener('keydown', handleTabsKeydown);
   els.loginBtn.addEventListener('click', handleLoginClick);

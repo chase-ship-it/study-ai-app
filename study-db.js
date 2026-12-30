@@ -1,5 +1,5 @@
 /* ==========================================================================
-   study-db.js — 공부방 Firestore 데이터 계층 (2단계 문제·카테고리 + 3단계 진행 기록)
+   study-db.js — 공부방 Firestore 데이터 계층 (2단계 문제·카테고리 + 3단계 진행 기록 + 4단계 아이디어 노트)
 
    쓰는 경로 (config.js 의 DATA_ROOT 아래):
    - /apps/studyApp/categories/{categoryId}
@@ -12,6 +12,11 @@
          attempts, revealed, createdAt, updatedAt }
    - /apps/studyApp/users/{uid}                        (3단계 — 최근 위치)
        { email, lastSubject, lastCategoryId, lastProblemId, updatedAt }
+   - /apps/studyApp/users/{uid}/ideaCategories/{id}    (4단계 — 동생이 만든 세부 카테고리)
+       { subject, name, order, createdAt }
+   - /apps/studyApp/users/{uid}/ideas/{ideaId}         (4단계 — 아이디어 노트)
+       { subject, categoryId, text, problemIds, createdAt, updatedAt }
+       (categoryId 없으면 '' — 화면에선 '미분류')
 
    - 보안 규칙: 두 계정 읽기, 관리자만 문제·카테고리 쓰기, 진행 기록은 본인만 쓰기 (firestore.rules 참고)
    - 날짜는 모두 ISO 문자열 (new Date().toISOString())
@@ -20,7 +25,7 @@
      이미 불러 둔 목록에서 계산한다.
    ========================================================================== */
 
-import { DATA_ROOT } from './config.js?v=6';
+import { DATA_ROOT } from './config.js?v=7';
 
 /** Firestore 오류 코드에서 짧은 안내 문구 만들기 */
 export function firestoreErrorCode(err) {
@@ -183,6 +188,95 @@ export function createStudyDb(db, fs) {
     await fs.setDoc(userDoc(uid), data, { merge: true });
   }
 
+  /* ---------------- 아이디어 노트 (4단계) ---------------- */
+
+  const ideaCategoriesCol = (uid) => fs.collection(db, ...root, 'users', uid, 'ideaCategories');
+  const ideaCategoryDoc = (uid, id) => fs.doc(db, ...root, 'users', uid, 'ideaCategories', id);
+  const ideasCol = (uid) => fs.collection(db, ...root, 'users', uid, 'ideas');
+  const ideaDoc = (uid, id) => fs.doc(db, ...root, 'users', uid, 'ideas', id);
+
+  /** 내 세부 카테고리 전체 (order 오름차순, 같으면 이름순) */
+  async function listIdeaCategories(uid) {
+    const snap = await fs.getDocs(ideaCategoriesCol(uid));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => {
+        const diff = (Number(a.order) || 0) - (Number(b.order) || 0);
+        if (diff !== 0) return diff;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+      });
+  }
+
+  /** 세부 카테고리 추가 — order = 그 과목의 현재 최대 + 1 */
+  async function addIdeaCategory(uid, subject, name, existingCategories) {
+    const maxOrder = (existingCategories || []).reduce(
+      (m, c) => Math.max(m, Number(c.order) || 0),
+      0,
+    );
+    const ref = await fs.addDoc(ideaCategoriesCol(uid), {
+      subject,
+      name,
+      order: maxOrder + 1,
+      createdAt: new Date().toISOString(),
+    });
+    return ref.id;
+  }
+
+  async function renameIdeaCategory(uid, id, name) {
+    await fs.updateDoc(ideaCategoryDoc(uid, id), { name });
+  }
+
+  /**
+   * 세부 카테고리만 지운다. 그 카테고리에 있던 아이디어는 남기고 categoryId만 ''(
+   * 미분류)로 정리한다 — 카테고리 삭제와 아이디어 정리를 한 배치로 묶는다.
+   * 아이디어의 updatedAt은 건드리지 않는다(정렬 순서 유지).
+   */
+  async function deleteIdeaCategory(uid, categoryId, ideaIdsToClear) {
+    const batch = fs.writeBatch(db);
+    for (const ideaId of ideaIdsToClear || []) {
+      batch.update(ideaDoc(uid, ideaId), { categoryId: '' });
+    }
+    batch.delete(ideaCategoryDoc(uid, categoryId));
+    await batch.commit();
+  }
+
+  /** 내 아이디어 전체 → [{ id, subject, categoryId, text, problemIds, createdAt, updatedAt }] */
+  async function getAllIdeas(uid) {
+    const snap = await fs.getDocs(ideasCol(uid));
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }
+
+  async function addIdea(uid, data) {
+    const ref = await fs.addDoc(ideasCol(uid), data);
+    return ref.id;
+  }
+
+  async function updateIdea(uid, id, data) {
+    await fs.updateDoc(ideaDoc(uid, id), data);
+  }
+
+  async function deleteIdea(uid, id) {
+    await fs.deleteDoc(ideaDoc(uid, id));
+  }
+
+  /**
+   * 연관 문제 배지에 필요한 최소 정보만 읽는다.
+   * 문제 문서는 사진 때문에 크지만, 연관된 문제 id만 getDoc으로 하나씩(캐시는 호출부에서) 읽는다.
+   * 없으면 null.
+   */
+  async function getProblemMeta(problemId) {
+    const snap = await fs.getDoc(problemDoc(problemId));
+    const exists = typeof snap.exists === 'function' ? snap.exists() : !!snap.exists;
+    if (!exists) return null;
+    const d = snap.data() || {};
+    return {
+      id: snap.id || problemId,
+      subject: String(d.subject || ''),
+      categoryId: String(d.categoryId || ''),
+      number: d.number != null && Number.isFinite(Number(d.number)) ? Number(d.number) : null,
+    };
+  }
+
   return {
     listCategories,
     addCategory,
@@ -198,5 +292,14 @@ export function createStudyDb(db, fs) {
     getAllProgress,
     saveProgress,
     saveUserMeta,
+    listIdeaCategories,
+    addIdeaCategory,
+    renameIdeaCategory,
+    deleteIdeaCategory,
+    getAllIdeas,
+    addIdea,
+    updateIdea,
+    deleteIdea,
+    getProblemMeta,
   };
 }

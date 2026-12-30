@@ -1,22 +1,27 @@
 /* ==========================================================================
-   user.js — 공부방 3단계: 사용자(동생) 문제풀기 화면
+   user.js — 공부방 3~4단계: 사용자(동생) 문제풀기 + 아이디어 노트 연동
 
    - 이어 풀기: 카테고리 order ↑ → 문제 number ↑ 순서로
        ① 진행 기록이 없는 첫 문제 → ② 상태 'incorrect' 첫 문제 → ③ 완료 화면
      문제 문서에 큰 사진이 들어 있어서 카테고리는 한 개씩, 필요할 때만 내려받는다.
      (진행 기록 users/{uid}/progress 전체는 작아서 한 번에 읽어 맵으로 둔다)
-   - 문제 화면: 사진(라이트박스 확대) · 힌트 1개씩 · 답 입력(객관식 칩 / 주관식 칸)
+   - 문제 화면: 사진(라이트박스 확대) · 힌트 1개씩 · 답 입력(보기 칩 / 주관식 칸)
      · 제출·채점(객관식 answerIndex 비교, 주관식 정규화 비교 → 다르면 Worker /api/grade)
      · 전체 답 보기(제출 전 확인 → 'revealed') · 다음 문제 · 틀린 문제 다시 풀기
+     · 💡 내 아이디어: 이 문제에 연결된 아이디어 카드 · [이 문제에 아이디어 쓰기]
+       · [기존 아이디어에 이 문제 연결] · [아이디어 노트] (4단계 — ideas.js)
+   - 아이디어 노트 화면은 ideas.js 가 그린다. user.js 는 화면 전환(home/solve/ideas)과
+     아이디어 → 연관 문제 점프(jumpToProblem), 점프 후 [←]로 아이디어 상세로 돌아오기만 맡는다.
    - 기록: apps/studyApp/users/{uid}/progress/{problemId} (merge)
      apps/studyApp/users/{uid} (최근 위치, merge)
    - app.js 가 initUserPanel(hooks) 와 onUserViewChange(visible, subjectId, ctx) 를 부른다.
      ctx = { uid, email, isPreview }  (isPreview: 관리자 계정의 '동생 화면 미리보기')
-   - 진행 기록·아이디어 노트(4~5단계)는 이번에 만들지 않는다. '내 아이디어' 자리만 둔다.
+     hooks = { getFirebase, showToast, exitPreview, selectSubject }
    ========================================================================== */
 
-import { WORKER_URL, SUBJECTS } from './config.js?v=6';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=6';
+import { WORKER_URL, SUBJECTS } from './config.js?v=7';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=7';
+import * as Ideas from './ideas.js?v=7';
 
 const $id = (id) => document.getElementById(id);
 
@@ -36,8 +41,12 @@ const U = {
   uid: '',
   lastArgs: '',
 
-  view: 'home', // 'home'(타일 두 개) | 'solve'(문제풀기)
+  view: 'home', // 'home'(타일 두 개) | 'solve'(문제풀기) | 'ideas'(아이디어 노트)
   subjects: {}, // subjectId -> SubjectState
+
+  ideasFrom: 'home', // 아이디어 노트 [←] 가 돌아갈 곳: 'home' | 'solve'
+  returnFrom: null, // 아이디어 → 문제 점프 뒤 [←] 로 돌아갈 곳: { view:'ideas', ideaId }
+  pendingJump: null, // { subjectId, categoryId, problemId } — 과목 전환 뒤 실행할 점프
 
   progress: {}, // problemId -> 진행 기록 문서
   progressFor: null,
@@ -233,8 +242,12 @@ function resetForUser(uid) {
   U.metaLast = '';
   U.db = null;
   U.view = 'home';
+  U.ideasFrom = 'home';
+  U.returnFrom = null;
+  U.pendingJump = null;
   closeLightbox();
   closeConfirm(false);
+  if (Ideas && typeof Ideas.resetForUser === 'function') Ideas.resetForUser(uid);
 }
 
 /* ---------- 진행 기록 읽기/쓰기 ---------- */
@@ -1053,13 +1066,28 @@ function render() {
   if (!U.mounted || !U.visible) return;
   D.previewBar.hidden = !U.ctx.isPreview;
 
-  const solving = U.view === 'solve';
-  D.userHome.hidden = solving;
-  D.solveRoot.hidden = !solving;
-  if (!solving) return;
+  const view = U.view;
+  D.userHome.hidden = view !== 'home';
+  D.solveRoot.hidden = view !== 'solve';
+  if (D.ideasRoot) D.ideasRoot.hidden = view !== 'ideas';
 
+  // 아이디어 노트 화면은 ideas.js 가 그린다 (보임/과목/계정이 바뀔 때만 다시 그림)
+  if (Ideas && typeof Ideas.onIdeasViewChange === 'function') {
+    Ideas.onIdeasViewChange(U.visible && view === 'ideas', U.subjectId, ctxOf());
+  }
+
+  if (view !== 'solve') return;
   const st = U.subjects[U.subjectId] || null;
   renderSolveState(st);
+}
+
+/** app.js 가 넘겨 준 ctx 를 ideas.js 에게도 그대로 넘긴다 */
+function ctxOf() {
+  return {
+    uid: (U.ctx && U.ctx.uid) || currentUid(),
+    email: (U.ctx && U.ctx.email) || '',
+    isPreview: !!(U.ctx && U.ctx.isPreview),
+  };
 }
 
 function renderSolveState(st) {
@@ -1104,6 +1132,49 @@ function renderProblemView(st) {
   renderResult(cur);
   renderReveal(cur);
   renderNext(st, cur);
+  renderSolveIdeas(cur);
+}
+
+/**
+ * 문제 화면의 '💡 내 아이디어' 자리 (4단계)
+ * 이 문제에 연결된 아이디어가 있으면 짧은 카드로 보여 주고, 누르면 아이디어 상세가 열린다.
+ */
+function renderSolveIdeas(cur) {
+  if (!D.solveIdeaLinked) return;
+  D.solveIdeaLinked.textContent = '';
+  const uid = currentUid();
+  const state = Ideas.getLoadState();
+  if (!state.loaded) {
+    D.solveIdeaState.hidden = false;
+    if (state.error) {
+      D.solveIdeaState.textContent = '아이디어를 불러오지 못했어요.';
+      D.solveIdeaRetryBtn.hidden = false;
+    } else {
+      D.solveIdeaState.textContent = '아이디어를 불러오는 중…';
+      D.solveIdeaRetryBtn.hidden = true;
+      if (!state.loading && uid) {
+        Ideas.ensureLoaded(uid).catch(() => {
+          /* 오류는 상태로 다시 그린다 */
+        });
+      }
+    }
+    return;
+  }
+  D.solveIdeaState.hidden = true;
+  D.solveIdeaRetryBtn.hidden = true;
+
+  const linked = Ideas.getLinkedIdeas(cur.problemId);
+  if (!linked.length) return;
+  for (const idea of linked) {
+    D.solveIdeaLinked.append(
+      mk(
+        'button',
+        { type: 'button', class: 'solve-idea-card', dataset: { ideaId: idea.id } },
+        mk('span', { class: 'solve-idea-card-cat', text: Ideas.categoryNameOf(idea) }),
+        mk('span', { class: 'solve-idea-card-text', text: Ideas.previewOf(idea.text) }),
+      ),
+    );
+  }
 }
 
 function renderMedia(cur) {
@@ -1272,6 +1343,7 @@ function renderDoneView(st) {
 
 function enterSolve() {
   U.view = 'solve';
+  U.returnFrom = null;
   const st = U.subjects[U.subjectId];
   if (!st || st.status === 'idle') {
     initSubject(U.subjectId);
@@ -1280,10 +1352,48 @@ function enterSolve() {
   }
 }
 
+/** 아이디어 노트 화면으로 (from: 'home' | 'solve', ideaId 가 있으면 그 상세를 바로 연다) */
+function enterIdeas(opts) {
+  const o = opts || {};
+  U.ideasFrom = o.from === 'solve' ? 'solve' : 'home';
+  if (U.lightbox.open) closeLightbox();
+  U.view = 'ideas';
+  render();
+  if (o.ideaId && Ideas && typeof Ideas.openIdeaDetail === 'function') {
+    Ideas.openIdeaDetail(o.ideaId);
+  }
+}
+
+function exitIdeas() {
+  if (U.ideasFrom === 'solve') {
+    U.view = 'solve';
+    render();
+    return;
+  }
+  goHome();
+}
+
+function goSolveFromIdeas() {
+  enterSolve();
+}
+
 function goHome() {
   U.view = 'home';
+  U.returnFrom = null;
   if (U.lightbox.open) closeLightbox();
+  if (Ideas && typeof Ideas.closeAll === 'function') Ideas.closeAll();
   render();
+}
+
+/** 문제풀기 [←] — 아이디어에서 점프해 왔으면 그 아이디어 상세로, 아니면 타일로 */
+function handleSolveBack() {
+  if (U.returnFrom && U.returnFrom.view === 'ideas') {
+    const ideaId = U.returnFrom.ideaId || null;
+    U.returnFrom = null;
+    enterIdeas({ from: 'home', ideaId });
+    return;
+  }
+  goHome();
 }
 
 function onUserPanelClick(ev) {
@@ -1291,7 +1401,107 @@ function onUserPanelClick(ev) {
   if (!tile) return;
   const action = tile.dataset.action;
   if (action === 'solve') enterSolve();
-  else if (action === 'notes') U.hooks.showToast('아이디어 노트는 4단계에서 열려요');
+  else if (action === 'notes') enterIdeas({ from: 'home' });
+}
+
+/* ---------- 아이디어 → 연관 문제 점프 (4단계) ---------- */
+
+function problemLabelForCur(cur) {
+  if (!cur) return '';
+  const subj = subjectLabelOf(cur.subjectId);
+  const num = cur.problem && cur.problem.number != null ? `${cur.problem.number}번` : '번호 없음';
+  return cur.catName ? `${subj} · ${cur.catName} · ${num}` : `${subj} · ${num}`;
+}
+
+async function openWriteIdeaForCurrent() {
+  const cur = activeCur();
+  if (!cur) return;
+  await Ideas.openComposeForProblem({
+    problemId: cur.problemId,
+    subjectId: cur.subjectId,
+    label: problemLabelForCur(cur),
+  });
+}
+
+async function openLinkIdeaForCurrent() {
+  const cur = activeCur();
+  if (!cur) return;
+  await Ideas.openLinkForProblem({
+    problemId: cur.problemId,
+    subjectId: cur.subjectId,
+    label: problemLabelForCur(cur),
+  });
+}
+
+function ensureSubjectState(subjectId) {
+  if (!U.subjects[subjectId]) U.subjects[subjectId] = newSubjectState();
+  return U.subjects[subjectId];
+}
+
+/**
+ * 아이디어 상세의 연관 문제 칩 → 그 문제 화면으로 점프.
+ * 풀이 진행 기록은 건드리지 않는다(진행 기록을 쓰는 곳은 같은 문제로 돌아가 [제출]했을 때뿐).
+ */
+function jumpToProblem(problemId, meta, ideaId) {
+  if (!problemId) return;
+  const subjectId =
+    meta && meta.subject && SUBJECTS.some((s) => s.id === meta.subject) ? meta.subject : U.subjectId;
+  const categoryId = meta && meta.categoryId ? String(meta.categoryId) : '';
+  if (U.lightbox.open) closeLightbox();
+  U.returnFrom = { view: 'ideas', ideaId: ideaId || null };
+  U.view = 'solve';
+  U.pendingJump = { subjectId, categoryId, problemId: String(problemId) };
+  if (subjectId !== U.subjectId && U.hooks && typeof U.hooks.selectSubject === 'function') {
+    // 과목 탭을 바꾸면 app.render → onUserViewChange 가 pendingJump 를 이어서 실행한다
+    U.hooks.selectSubject(subjectId);
+    return;
+  }
+  runPendingJump();
+}
+
+async function runPendingJump() {
+  const pj = U.pendingJump;
+  if (!pj) return;
+  U.pendingJump = null;
+  const { subjectId, categoryId, problemId } = pj;
+  const st = ensureSubjectState(subjectId);
+  const token = ++st.token;
+
+  if (!st.cats || !st.problemsByCat[categoryId]) {
+    st.status = 'loading';
+    st.error = '';
+    st.cur = null;
+    if (isActiveSubject(subjectId)) render();
+  }
+
+  try {
+    const db = ensureDb();
+    if (!st.cats) {
+      const cats = await db.listCategories(subjectId);
+      if (st.token !== token) return;
+      st.cats = Array.isArray(cats) ? cats : [];
+    }
+    let probs = st.problemsByCat[categoryId];
+    if (!probs) {
+      probs = await db.listProblems(categoryId);
+      if (st.token !== token) return;
+      st.problemsByCat[categoryId] = Array.isArray(probs) ? probs : [];
+    }
+    if (st.token !== token) return;
+    if (!isActiveSubject(subjectId)) return; // 그 사이 다른 화면으로 갔으면 그만둔다
+
+    const ok = openProblem(subjectId, categoryId, problemId);
+    if (!ok) {
+      U.hooks.showToast('연결된 문제를 찾을 수 없어요. 문제가 지워졌거나 옮겨졌을 수 있어요.');
+      st.status = 'idle';
+      initSubject(subjectId);
+    }
+  } catch (err) {
+    if (st.token !== token) return;
+    st.status = 'error';
+    st.error = describeLoadError(err);
+    if (isActiveSubject(subjectId)) render();
+  }
 }
 
 function handleHintClick() {
@@ -1404,6 +1614,12 @@ function initUserPanel(hooks) {
   D.solveAnswerValue = $id('solve-answer-value');
   D.solveSolution = $id('solve-solution');
   D.solveIdeaBtn = $id('solve-idea-btn');
+  D.solveIdeaState = $id('solve-idea-state');
+  D.solveIdeaRetryBtn = $id('solve-idea-retry-btn');
+  D.solveIdeaLinked = $id('solve-idea-linked');
+  D.solveIdeaLinkBtn = $id('solve-idea-link-btn');
+  D.solveNotesBtn = $id('solve-notes-btn');
+  D.ideasRoot = $id('ideas-root');
   D.solveNextBtn = $id('solve-next-btn');
 
   D.solveDone = $id('solve-done');
@@ -1440,7 +1656,7 @@ function initUserPanel(hooks) {
   });
 
   /* --- 문제풀기 --- */
-  D.solveBackBtn.addEventListener('click', goHome);
+  D.solveBackBtn.addEventListener('click', handleSolveBack);
   D.solveRetryBtn.addEventListener('click', retryActiveLoad);
   D.solveErrorBackBtn.addEventListener('click', goHome);
   D.solveEmptyBackBtn.addEventListener('click', goHome);
@@ -1452,7 +1668,24 @@ function initUserPanel(hooks) {
   D.solveRetryGradeBtn.addEventListener('click', retryGrade);
   D.solveRevealBtn.addEventListener('click', handleReveal);
   D.solveNextBtn.addEventListener('click', handleNext);
-  D.solveIdeaBtn.addEventListener('click', () => U.hooks.showToast('아이디어 노트는 4단계에서 열려요'));
+  D.solveIdeaBtn.addEventListener('click', openWriteIdeaForCurrent);
+  D.solveIdeaLinkBtn.addEventListener('click', openLinkIdeaForCurrent);
+  D.solveNotesBtn.addEventListener('click', () => enterIdeas({ from: 'solve' }));
+  D.solveIdeaLinked.addEventListener('click', (ev) => {
+    const card =
+      ev.target && typeof ev.target.closest === 'function'
+        ? ev.target.closest('button.solve-idea-card')
+        : null;
+    if (!card) return;
+    if (Ideas && typeof Ideas.openIdeaDetail === 'function') Ideas.openIdeaDetail(card.dataset.ideaId);
+  });
+  D.solveIdeaRetryBtn.addEventListener('click', () => {
+    const uid = currentUid();
+    if (!uid) return;
+    Ideas.ensureLoaded(uid, true).catch(() => {
+      /* 오류는 상태로 다시 그린다 */
+    });
+  });
   D.solvePhotoWrap.addEventListener('click', () => {
     const cur = activeCur();
     if (cur) openLightbox(cur.images, 0);
@@ -1483,6 +1716,22 @@ function initUserPanel(hooks) {
   D.confirmBackdrop.addEventListener('click', () => closeConfirm(false));
 
   document.addEventListener('keydown', onDocumentKeydown);
+
+  /* --- 4단계: 아이디어 노트 모듈 연결 --- */
+  if (Ideas && typeof Ideas.initIdeas === 'function') {
+    Ideas.initIdeas({
+      getFirebase: () => (U.hooks ? U.hooks.getFirebase() : null),
+      showToast: (msg) => U.hooks.showToast(msg),
+      confirm: (opts) => confirmDialog(opts),
+      jumpToProblem,
+      exitIdeas,
+      goSolve: goSolveFromIdeas,
+      onIdeasChanged: () => {
+        if (!U.mounted || !U.visible) return;
+        if (U.view === 'solve') render();
+      },
+    });
+  }
 }
 
 /**
@@ -1510,6 +1759,7 @@ function onUserViewChange(visible, subjectId, ctx) {
     U.visible = false;
     closeLightbox();
     closeConfirm(false);
+    if (Ideas && typeof Ideas.closeAll === 'function') Ideas.closeAll();
     return;
   }
 
@@ -1517,6 +1767,11 @@ function onUserViewChange(visible, subjectId, ctx) {
   U.visible = true;
   const subjectChanged = subj !== U.subjectId;
   U.subjectId = subj;
+
+  if (U.view === 'solve' && U.pendingJump && U.pendingJump.subjectId === subj) {
+    runPendingJump();
+    return;
+  }
 
   if (U.view === 'solve') {
     const st = U.subjects[subj];

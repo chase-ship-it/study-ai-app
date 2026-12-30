@@ -55,4 +55,6 @@ export const STORAGE_KEYS = {
   redirectPending: 'gongbubang.redirectPending',
   // 과목별로 마지막에 고른 카테고리 id — 'gongbubang.category.' + 과목 id
   categoryPrefix: 'gongbubang.category.',
+  // 과목별로 마지막에 고른 세부 카테고리(아이디어 노트) id 또는 'all' — 'gongbubang.ideaCategory.' + 과목 id
+  ideaCategoryPrefix: 'gongbubang.ideaCategory.',
 };

@@ -14,7 +14,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
 </head>
 <body data-subject="math">
@@ -140,7 +140,7 @@
             </div>
           </section>
 
-          <!-- 사용자(동생) 화면: 3단계 문제풀기 (아이디어 노트는 4단계) -->
+          <!-- 사용자(동생) 화면: 3단계 문제풀기 + 4단계 아이디어 노트 -->
           <section class="panel" id="user-panel" aria-label="사용자 화면" hidden>
 
             <!-- 관리자 미리보기 표시 줄 (미리보기 모드일 때만 보임) -->
@@ -263,10 +263,19 @@
                   <div class="math-preview solve-solution" id="solve-solution"></div>
                 </section>
 
-                <!-- 내 아이디어 자리 (4단계 예정) -->
+                <!-- 내 아이디어 자리 (4단계: 실제 아이디어 노트 연결) -->
                 <section class="solve-idea" id="solve-idea">
-                  <span class="solve-idea-title">💡 내 아이디어</span>
-                  <button class="btn btn-soft btn-sm" id="solve-idea-btn" type="button">이 문제에 아이디어 쓰기</button>
+                  <div class="solve-idea-head">
+                    <span class="solve-idea-title">💡 내 아이디어</span>
+                    <button class="btn btn-ghost btn-sm solve-notes-btn" id="solve-notes-btn" type="button">아이디어 노트</button>
+                  </div>
+                  <p class="solve-idea-state" id="solve-idea-state" role="status" aria-live="polite" hidden></p>
+                  <button class="btn btn-ghost btn-sm solve-idea-retry" id="solve-idea-retry-btn" type="button" hidden>다시 시도</button>
+                  <div class="solve-idea-linked" id="solve-idea-linked"></div>
+                  <div class="solve-idea-actions">
+                    <button class="btn btn-soft btn-sm" id="solve-idea-btn" type="button">이 문제에 아이디어 쓰기</button>
+                    <button class="btn btn-soft btn-sm" id="solve-idea-link-btn" type="button">기존 아이디어에 이 문제 연결</button>
+                  </div>
                 </section>
 
                 <div class="solve-foot">
@@ -291,6 +300,82 @@
                   <button class="btn btn-soft" id="solve-done-back-btn" type="button">타일로 돌아가기</button>
                 </div>
               </section>
+            </div>
+
+            <!-- 아이디어 노트 화면 (4단계) -->
+            <div class="ideas" id="ideas-root" hidden>
+
+              <!-- 로딩 -->
+              <div class="solve-state" id="ideas-loading" hidden>
+                <span class="spinner" aria-hidden="true"></span>
+                <p class="solve-state-text">아이디어 노트를 불러오는 중…</p>
+              </div>
+
+              <!-- 오류 -->
+              <div class="solve-state solve-state-error" id="ideas-error" hidden>
+                <p class="field-error" id="ideas-error-text" role="alert"></p>
+                <div class="solve-state-actions">
+                  <button class="btn btn-primary" id="ideas-retry-btn" type="button">다시 시도</button>
+                  <button class="btn btn-ghost" id="ideas-error-back-btn" type="button">돌아가기</button>
+                </div>
+              </div>
+
+              <!-- 아이디어 노트 본문 -->
+              <div class="ideas-content" id="ideas-content" hidden>
+                <header class="ideas-head">
+                  <button class="icon-btn ideas-back" id="ideas-back-btn" type="button" aria-label="돌아가기">←</button>
+                  <div class="ideas-head-text">
+                    <h2 class="ideas-title">아이디어 노트</h2>
+                    <p class="ideas-sub" id="ideas-sub"></p>
+                  </div>
+                </header>
+
+                <!-- 세부 카테고리 칩 줄 -->
+                <div class="ideas-cat-row">
+                  <div class="cat-scroll idea-cat-chips" id="ideas-cat-chips" role="tablist" aria-label="세부 카테고리"></div>
+                  <button class="btn btn-add-cat" id="ideas-cat-add-btn" type="button">+ 카테고리</button>
+                </div>
+
+                <!-- 선택한 세부 카테고리 도구줄 -->
+                <div class="cat-toolbar idea-cat-toolbar" id="ideas-cat-toolbar" hidden>
+                  <span class="cat-toolbar-name" id="ideas-cat-toolbar-name"></span>
+                  <div class="cat-toolbar-actions">
+                    <button class="btn-chip" id="ideas-cat-rename-btn" type="button">이름 바꾸기</button>
+                    <button class="btn-chip btn-chip-danger" id="ideas-cat-delete-btn" type="button">삭제</button>
+                  </div>
+                </div>
+
+                <!-- 세부 카테고리 추가/이름 바꾸기 인라인 입력 -->
+                <form class="cat-form" id="ideas-cat-form" hidden>
+                  <label class="cat-form-label" id="ideas-cat-form-label" for="ideas-cat-input">새 세부 카테고리 이름</label>
+                  <div class="cat-form-row">
+                    <input class="input" id="ideas-cat-input" type="text" maxlength="30" autocomplete="off" enterkeyhint="done" placeholder="예: 미적분 아이디어">
+                    <button class="btn btn-primary btn-sm" id="ideas-cat-submit" type="submit">추가</button>
+                    <button class="btn btn-ghost btn-sm" id="ideas-cat-cancel" type="button">취소</button>
+                  </div>
+                  <p class="field-error" id="ideas-cat-error" role="alert" hidden></p>
+                </form>
+
+                <!-- 검색 한 줄 -->
+                <div class="ideas-search-row">
+                  <input class="input ideas-search" id="ideas-search-input" type="search" autocomplete="off" enterkeyhint="search" placeholder="글 · 세부 카테고리 · 연관 문제 번호로 찾기" aria-label="아이디어 검색">
+                  <button class="btn btn-ghost btn-sm ideas-search-clear" id="ideas-search-clear" type="button" hidden>지우기</button>
+                </div>
+
+                <div class="ideas-toolbar">
+                  <span class="ideas-count" id="ideas-count"></span>
+                  <button class="btn btn-soft btn-sm" id="ideas-new-btn" type="button">+ 새 아이디어</button>
+                </div>
+
+                <!-- 아이디어 카드 목록 -->
+                <div class="idea-list" id="idea-list"></div>
+
+                <!-- 빈 상태 -->
+                <div class="ideas-empty" id="ideas-empty" hidden>
+                  <p class="empty-text" id="ideas-empty-text"></p>
+                  <button class="btn btn-primary" id="ideas-empty-solve-btn" type="button">문제 풀러 가기</button>
+                </div>
+              </div>
             </div>
           </section>
         </div>
@@ -417,6 +502,97 @@
         </div>
       </div>
     </div>
+
+    <!-- 4단계: 아이디어 상세 시트 -->
+    <div class="sheet-layer" id="idea-detail-layer" hidden>
+      <div class="sheet-backdrop" id="idea-detail-backdrop"></div>
+      <section class="sheet" id="idea-detail-card" role="dialog" aria-modal="true" aria-labelledby="idea-detail-title" tabindex="-1">
+        <header class="sheet-head">
+          <h2 class="sheet-title" id="idea-detail-title">아이디어</h2>
+          <button class="sheet-close" id="idea-detail-close" type="button" aria-label="닫기">✕</button>
+        </header>
+        <div class="sheet-body">
+          <div class="idea-detail-meta">
+            <span class="idea-cat-tag" id="idea-detail-cat"></span>
+            <span class="idea-date" id="idea-detail-date"></span>
+          </div>
+          <div class="math-preview idea-detail-text" id="idea-detail-text"></div>
+          <section class="idea-detail-problems">
+            <h3 class="field-label">연관 문제</h3>
+            <p class="field-hint">문제를 누르면 그 문제 화면으로 이동해요. 풀이 진행 기록은 바뀌지 않아요.</p>
+            <div class="idea-problem-list" id="idea-detail-problems"></div>
+            <p class="empty-inline" id="idea-detail-problems-empty" hidden>아직 연결된 문제가 없어요. 문제를 풀다 [기존 아이디어에 이 문제 연결]로 연결해 보세요.</p>
+          </section>
+        </div>
+        <footer class="sheet-foot idea-detail-foot">
+          <button class="btn btn-soft" id="idea-detail-edit-btn" type="button">글 고치기</button>
+          <button class="btn btn-danger-soft" id="idea-detail-delete-btn" type="button">삭제</button>
+        </footer>
+      </section>
+    </div>
+
+    <!-- 4단계: 아이디어 쓰기/고치기 시트 -->
+    <div class="sheet-layer" id="idea-compose-layer" hidden>
+      <div class="sheet-backdrop" id="idea-compose-backdrop"></div>
+      <section class="sheet" id="idea-compose-card" role="dialog" aria-modal="true" aria-labelledby="idea-compose-title" tabindex="-1">
+        <header class="sheet-head">
+          <h2 class="sheet-title" id="idea-compose-title">아이디어 쓰기</h2>
+          <button class="sheet-close" id="idea-compose-close" type="button" aria-label="닫기">✕</button>
+        </header>
+        <div class="sheet-body">
+          <p class="idea-compose-context" id="idea-compose-context" hidden></p>
+          <section class="field">
+            <div class="field-head">
+              <h3 class="field-label">세부 카테고리</h3>
+            </div>
+            <div class="cat-scroll idea-compose-cats" id="idea-compose-cats" role="tablist" aria-label="세부 카테고리 고르기"></div>
+            <form class="cat-form idea-compose-cat-form" id="idea-compose-cat-form" hidden>
+              <label class="cat-form-label" for="idea-compose-cat-input">새 세부 카테고리 이름</label>
+              <div class="cat-form-row">
+                <input class="input" id="idea-compose-cat-input" type="text" maxlength="30" autocomplete="off" enterkeyhint="done" placeholder="예: 미적분 아이디어">
+                <button class="btn btn-primary btn-sm" id="idea-compose-cat-submit" type="submit">추가</button>
+                <button class="btn btn-ghost btn-sm" id="idea-compose-cat-cancel" type="button">취소</button>
+              </div>
+              <p class="field-error" id="idea-compose-cat-error" role="alert" hidden></p>
+            </form>
+          </section>
+          <section class="field">
+            <label class="field-label" for="idea-compose-text">아이디어</label>
+            <textarea class="input textarea auto-grow" id="idea-compose-text" rows="6" placeholder="떠오른 생각을 자유롭게 적어 주세요. 여러 줄로 쓸 수 있어요."></textarea>
+            <p class="field-hint">수식은 $...$ (인라인), $$...$$ (줄 전체)로 써요</p>
+          </section>
+        </div>
+        <p class="field-error sheet-error" id="idea-compose-error" role="alert" hidden></p>
+        <footer class="sheet-foot">
+          <button class="btn btn-ghost" id="idea-compose-cancel" type="button">취소</button>
+          <button class="btn btn-primary" id="idea-compose-save" type="button">저장</button>
+        </footer>
+      </section>
+    </div>
+
+    <!-- 4단계: 기존 아이디어에 문제 연결 시트 -->
+    <div class="sheet-layer" id="idea-link-layer" hidden>
+      <div class="sheet-backdrop" id="idea-link-backdrop"></div>
+      <section class="sheet" id="idea-link-card" role="dialog" aria-modal="true" aria-labelledby="idea-link-title" tabindex="-1">
+        <header class="sheet-head">
+          <h2 class="sheet-title" id="idea-link-title">기존 아이디어에 이 문제 연결</h2>
+          <button class="sheet-close" id="idea-link-close" type="button" aria-label="닫기">✕</button>
+        </header>
+        <div class="sheet-body">
+          <p class="idea-link-context" id="idea-link-context"></p>
+          <div class="idea-link-scope" id="idea-link-scope" role="tablist" aria-label="아이디어 범위">
+            <button class="btn-chip idea-link-scope-btn" type="button" data-scope="subject" role="tab" aria-selected="true">이 과목</button>
+            <button class="btn-chip idea-link-scope-btn" type="button" data-scope="all" role="tab" aria-selected="false">전체 과목</button>
+          </div>
+          <input class="input" id="idea-link-search" type="search" autocomplete="off" enterkeyhint="search" placeholder="아이디어 검색" aria-label="아이디어 검색">
+          <div class="idea-link-list" id="idea-link-list"></div>
+          <p class="empty-inline" id="idea-link-empty" hidden></p>
+        </div>
+        <footer class="sheet-foot">
+          <button class="btn btn-ghost" id="idea-link-close-btn" type="button">닫기</button>
+        </footer>
+      </section>
+    </div>
   </div>
 
   <noscript>
@@ -426,6 +602,6 @@
   <!-- KaTeX (수식 미리보기). 불러오지 못해도 글은 그대로 보인다 -->
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

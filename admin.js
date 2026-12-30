@@ -8,8 +8,8 @@
    - app.js 가 initAdminPanel(hooks) 와 onAdminViewChange(visible, subjectId) 를 부른다.
    ========================================================================== */
 
-import { WORKER_URL, STORAGE_KEYS, SUBJECTS } from './config.js?v=6';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=6';
+import { WORKER_URL, STORAGE_KEYS, SUBJECTS } from './config.js?v=7';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=7';
 
 const $id = (id) => document.getElementById(id);
 
