@@ -11,7 +11,7 @@
 - **사용자/동생 (chelsey11yu@gmail.com)**: 홈 타일 [문제풀기] · [아이디어 노트] · [📲 홈 화면에 추가하는 법] → 문제풀기(이어 풀기 · 힌트 1개씩 · 객관식/주관식 채점(AI) · 전체 답 보기 · **✨ 핵심 아이디어 추천**(틀렸거나 힌트를 다 본 뒤) · [노트에 저장]) · 아이디어 노트(세부 카테고리·검색·연결 문제·점프)
 - **AI 호출 지점**: 힌트 초안(관리자 등록), 주관식 채점, 핵심 아이디어 추천(사용자가 버튼을 누를 때만) — 모두 Worker `/api/gemini` 경유
 - **PWA**: `manifest.json` + `icons/icon.svg`로 홈 화면에 추가 가능. 서비스 워커는 없음(오프라인 캐시 없음, 설치 안내만)
-- **정적 자산 버전 쿼리**: `?v=8`
+- **정적 자산 버전 쿼리**: `?v=9`
 
 ---
 
@@ -114,7 +114,7 @@
 - **Firestore 데이터 경로** (규칙 변경 없음 — `users/{uid}` 하위는 본인 쓰기·본인/관리자 읽기)
   - `apps/studyApp/users/{uid}/ideaCategories/{id}` — `{ subject, name, order, createdAt }` (`addDoc` 자동 id)
   - `apps/studyApp/users/{uid}/ideas/{ideaId}` — `{ subject, categoryId, text, problemIds[], createdAt, updatedAt }` (`categoryId` 없으면 `''` — 화면에 '미분류', 날짜 ISO 문자열, id는 `addDoc`)
-- **캐시 무력화 버전 쿼리**: `?v=7` (index.html · 모든 모듈 import) — 5단계에서 `?v=8`로 올림
+- **캐시 무력화 버전 쿼리**: `?v=7` (index.html · 모든 모듈 import) — 5단계에서 `?v=9`로 올림
 
 ## 5단계에서 한 것 (2026-12-30)
 
@@ -152,9 +152,9 @@
 
 ### 4) 캐시·문서
 
-- 정적 자산 버전 쿼리 `?v=7` → **`?v=8`** (index.html · 모든 모듈 import · 새 `install-guide.js`)
+- 정적 자산 버전 쿼리 `?v=7` → **`?v=9`** (index.html · 모든 모듈 import · 새 `install-guide.js`)
 - `worker/worker.js`·`firestore.rules` 변경 없음(규칙 재게시 불필요 — `users/{uid}/suggestions/{problemId}`도 기존 "본인 쓰기·본인/관리자 읽기" 경로)
-- **캐시 무력화 버전 쿼리**: `?v=8`
+- **캐시 무력화 버전 쿼리**: `?v=9`
 
 ## 파일 설명
 

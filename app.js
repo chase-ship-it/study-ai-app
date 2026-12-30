@@ -22,11 +22,11 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=8';
+} from './config.js?v=9';
 
-import { initAdminPanel, onAdminViewChange } from './admin.js?v=8';
-import { initUserPanel, onUserViewChange } from './user.js?v=8';
-import { initInstallGuide, closeInstallGuide } from './install-guide.js?v=8';
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=9';
+import { initUserPanel, onUserViewChange } from './user.js?v=9';
+import { initInstallGuide, closeInstallGuide } from './install-guide.js?v=9';
 
 /* ---------- DOM ---------- */
 
