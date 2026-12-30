@@ -20,8 +20,8 @@
                onIdeasChanged, exitIdeas, goSolve }
    ========================================================================== */
 
-import { SUBJECTS, STORAGE_KEYS } from './config.js?v=9';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=9';
+import { SUBJECTS, STORAGE_KEYS } from './config.js?v=10';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=10';
 
 const $id = (id) => document.getElementById(id);
 

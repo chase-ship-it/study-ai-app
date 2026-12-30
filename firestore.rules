@@ -26,7 +26,10 @@ service cloud.firestore {
       return isVerified() && request.auth.token.email == 'chelsey11yu@gmail.com';
     }
     function isAdmin() {
-      return isVerified() && request.auth.token.email == 'chase08yu@gmail.com';
+      return isVerified() && request.auth.token.email in [
+        'chase08yu@gmail.com',
+        'handdelay@gmail.com'
+      ];
     }
     function isMember() {
       return isBrother() || isAdmin();

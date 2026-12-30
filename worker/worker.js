@@ -23,6 +23,7 @@
 
 const ALLOWED_EMAILS = new Set([
   'chase08yu@gmail.com',   // 관리자(채현)
+  'handdelay@gmail.com',   // 관리자(추가)
   'chelsey11yu@gmail.com', // 사용자(동생)
 ]);
 

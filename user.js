@@ -22,9 +22,9 @@
      hooks = { getFirebase, showToast, exitPreview, selectSubject }
    ========================================================================== */
 
-import { WORKER_URL, SUBJECTS } from './config.js?v=9';
-import { createStudyDb, firestoreErrorCode } from './study-db.js?v=9';
-import * as Ideas from './ideas.js?v=9';
+import { WORKER_URL, SUBJECTS } from './config.js?v=10';
+import { createStudyDb, firestoreErrorCode } from './study-db.js?v=10';
+import * as Ideas from './ideas.js?v=10';
 
 const $id = (id) => document.getElementById(id);
 

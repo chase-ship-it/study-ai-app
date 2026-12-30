@@ -4,7 +4,7 @@
      첫 화면이 뜬 뒤 브라우저가 한가할 때(또는 로그인 버튼을 누를 때) 지연 import 한다.
    - 로그인: signInWithPopup 우선 → 팝업이 막히면 signInWithRedirect 폴백
      (돌아오면 getRedirectResult로 결과 처리)
-   - 역할 구분: ADMIN_EMAIL → 관리자, USER_EMAIL → 사용자, 그 밖의 계정 → 안내 후 즉시 로그아웃
+   - 역할 구분: ADMIN_EMAILS → 관리자, USER_EMAIL → 사용자, 그 밖의 계정 → 안내 후 즉시 로그아웃
    - 3단계: 관리자는 [동생 화면 미리보기]로 관리자 계정 그대로 사용자 화면을 볼 수 있다
      (상태 state.preview — 로그아웃·계정 변경 시 해제)
    - 5단계: 홈 화면에 추가 안내 시트(install-guide.js)를 초기화하고, 로그아웃 시 닫는다
@@ -14,7 +14,7 @@
 import {
   APP_NAME,
   APP_TAGLINE,
-  ADMIN_EMAIL,
+  ADMIN_EMAILS,
   USER_EMAIL,
   FIREBASE_VERSION,
   firebaseConfig,
@@ -22,11 +22,11 @@ import {
   DEFAULT_SUBJECT,
   WORKER_URL,
   STORAGE_KEYS,
-} from './config.js?v=9';
+} from './config.js?v=10';
 
-import { initAdminPanel, onAdminViewChange } from './admin.js?v=9';
-import { initUserPanel, onUserViewChange } from './user.js?v=9';
-import { initInstallGuide, closeInstallGuide } from './install-guide.js?v=9';
+import { initAdminPanel, onAdminViewChange } from './admin.js?v=10';
+import { initUserPanel, onUserViewChange } from './user.js?v=10';
+import { initInstallGuide, closeInstallGuide } from './install-guide.js?v=10';
 
 /* ---------- DOM ---------- */
 
@@ -408,7 +408,7 @@ function applyUser(user) {
   if (user) {
     const email = String(user.email || '').trim().toLowerCase();
 
-    if (email === ADMIN_EMAIL.toLowerCase()) {
+    if (ADMIN_EMAILS.includes(email)) {
       if (state.role !== 'admin') state.preview = false;
       state.phase = 'app';
       state.role = 'admin';

@@ -34,8 +34,9 @@ export const WORKER_URL = 'https://gongbubang-api.gongbubang-study.workers.dev';
  */
 export const DATA_ROOT = ['apps', 'studyApp'];
 
-/** 허용 계정 2개 — 이 이메일만 앱을 쓸 수 있다 */
-export const ADMIN_EMAIL = 'chase08yu@gmail.com';
+/** 허용 계정 — 관리자 여러 명(첫 번째가 대표 관리자), 사용자 1명 */
+export const ADMIN_EMAILS = ['chase08yu@gmail.com', 'handdelay@gmail.com'];
+export const ADMIN_EMAIL = ADMIN_EMAILS[0];
 export const USER_EMAIL = 'chelsey11yu@gmail.com';
 
 /** 과목 탭 5개 (과목별 포인트 색은 styles.css의 body[data-subject] 참고) */

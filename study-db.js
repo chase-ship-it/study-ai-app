@@ -29,7 +29,7 @@
      이미 불러 둔 목록에서 계산한다.
    ========================================================================== */
 
-import { DATA_ROOT } from './config.js?v=9';
+import { DATA_ROOT } from './config.js?v=10';
 
 /** Firestore 오류 코드에서 짧은 안내 문구 만들기 */
 export function firestoreErrorCode(err) {
